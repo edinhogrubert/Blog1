@@ -3,7 +3,7 @@
 # 🚀 PORTAL WALTER LUIZ HECK — DEPLOY 100% AUTOMATIZADO (ZERO PERGUNTAS)
 # ==============================================================================
 # Domínio padrão : https://walterheck.duckdns.org (IP: 146.181.63.191)
-# Subdomínios    : palestras, obras, jornal, participar (.walterheck.duckdns.org)
+# Subdomínios    : Livres para outros sites/apps via /etc/caddy/sites.d/*.caddy
 # Repositório    : https://github.com/edinhogrubert/Blog1.git
 # Pasta padrão   : /opt/portal-walter-heck
 # Stack          : Ubuntu 24.04 · Swap 2GB · Docker · PostgreSQL 16 · Drizzle
@@ -25,7 +25,6 @@ INSTALL_DIR="${INSTALL_DIR:-/opt/portal-walter-heck}"
 REPO_URL="${REPO_URL:-https://github.com/edinhogrubert/Blog1.git}"
 FULL_DOMAIN="${FULL_DOMAIN:-walterheck.duckdns.org}"
 EXPECTED_VPS_IP="${EXPECTED_VPS_IP:-146.181.63.191}"
-SUBDOMAINS_LIST="${SUBDOMAINS_LIST:-palestras obras jornal participar}"
 APP_PORT="${PORT:-3000}"
 
 # Cores e helpers de log
@@ -303,10 +302,10 @@ else
 fi
 
 # ==============================================================================
-# 7. CADDY HTTPS MULTI-SUBDOMÍNIO + VALIDAÇÃO DNS DUCKDNS
+# 7. CADDY HTTPS (DOMÍNIO PRINCIPAL + PASTA LIVRE PARA SUBDOMÍNIOS DE OUTROS SITES)
 # ==============================================================================
 echo ""
-log_info "=== [7/8] Configurando Caddy HTTPS para ${FULL_DOMAIN} + subdomínios ==="
+log_info "=== [7/8] Configurando Caddy HTTPS para ${FULL_DOMAIN} ==="
 if ! command -v caddy &>/dev/null; then
   log_info "Instalando Caddy Server..."
   apt-get update -y
@@ -355,26 +354,19 @@ CADDYFILE_PATH="/etc/caddy/Caddyfile"
   echo "	import portal_headers"
   echo "	reverse_proxy 127.0.0.1:${APP_PORT}"
   echo "}"
-  for sub in $SUBDOMAINS_LIST; do
-    echo ""
-    echo "${sub}.${FULL_DOMAIN} {"
-    echo "	import portal_headers"
-    echo "	reverse_proxy 127.0.0.1:${APP_PORT}"
-    echo "}"
-  done
   echo ""
-  echo "# Expansão modular: novos subdomínios e outros aplicativos em /etc/caddy/sites.d/*.caddy"
+  echo "# Outros sites e subdomínios ficam livres e isolados em /etc/caddy/sites.d/*.caddy"
   echo "import /etc/caddy/sites.d/*.caddy"
 } > "$CADDYFILE_PATH"
 
 caddy fmt --overwrite "$CADDYFILE_PATH" >/dev/null
 caddy validate --config "$CADDYFILE_PATH"
-systemctl enable caddy
+systemctl enable --now caddy
 systemctl restart caddy
 sleep 2
 
 if systemctl is-active --quiet caddy; then
-  log_ok "Caddy ativo com HTTPS automático!"
+  log_ok "Caddy ativo com HTTPS automático em https://${FULL_DOMAIN}!"
 else
   log_err "Caddy falhou ao iniciar. Veja: journalctl -u caddy -n 30"
   exit 1
@@ -404,14 +396,11 @@ echo "🎉 DEPLOY 100% CONCLUÍDO — PORTAL WALTER LUIZ HECK"
 echo "===================================================================="
 echo "📂 Pasta instalada   : ${INSTALL_DIR}"
 echo "🌐 Portal Principal  : https://${FULL_DOMAIN}"
-for sub in $SUBDOMAINS_LIST; do
-  echo "🧩 Subdomínio        : https://${sub}.${FULL_DOMAIN}"
-done
+echo "🧩 Outros sites      : sudo bash ${INSTALL_DIR}/add-subdomain.sh <outrosite>.${FULL_DOMAIN} 127.0.0.1:<porta>"
 echo "🐘 PostgreSQL 16     : container portal-postgres (dados em ${INSTALL_DIR}/data/postgres)"
 echo "🖼️  Uploads           : ${INSTALL_DIR}/uploads"
 echo "💾 Backups (03:00)   : ${INSTALL_DIR}/backups (log: /var/log/portal-backup.log)"
 echo "⚙️  Variáveis (.env)  : ${ENV_FILE}"
-echo "➕ Novo subdomínio   : sudo bash ${INSTALL_DIR}/add-subdomain.sh <nome>.${FULL_DOMAIN} 127.0.0.1:<porta>"
 echo "🔄 Atualizar futuro  : curl -fsSL https://raw.githubusercontent.com/edinhogrubert/Blog1/main/deploy.sh | sudo bash"
 echo "--------------------------------------------------------------------"
 echo "⚠️  Lembrete Oracle Cloud / Firewall externo:"

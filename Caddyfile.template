@@ -1,7 +1,7 @@
-# Template de referência Caddy HTTPS Multi-Subdomínio — walterheck.duckdns.org (146.181.63.191)
-# O script deploy.sh gera /etc/caddy/Caddyfile automaticamente a partir deste padrão.
-# Observação: O DuckDNS resolve automaticamente todos os subdomínios *.walterheck.duckdns.org
-# para o IP 146.181.63.191 sem necessidade de criar registros DNS extras.
+# Template Caddy HTTPS — walterheck.duckdns.org (146.181.63.191)
+# Apenas o domínio principal aponta para o Portal Walter Luiz Heck (127.0.0.1:3000).
+# Todos os subdomínios (*.walterheck.duckdns.org) ficam livres para outros sites/apps
+# via arquivos individuais em /etc/caddy/sites.d/*.caddy (use add-subdomain.sh).
 
 (portal_headers) {
 	encode zstd gzip
@@ -12,32 +12,11 @@
 	}
 }
 
-# Domínio principal do Portal Walter Luiz Heck
+# Domínio principal — Portal Walter Luiz Heck
 walterheck.duckdns.org {
 	import portal_headers
 	reverse_proxy 127.0.0.1:3000
 }
 
-# Subdomínios nativos resolvidos automaticamente pelo PostgreSQL (/api/site-context)
-palestras.walterheck.duckdns.org {
-	import portal_headers
-	reverse_proxy 127.0.0.1:3000
-}
-
-obras.walterheck.duckdns.org {
-	import portal_headers
-	reverse_proxy 127.0.0.1:3000
-}
-
-jornal.walterheck.duckdns.org {
-	import portal_headers
-	reverse_proxy 127.0.0.1:3000
-}
-
-participar.walterheck.duckdns.org {
-	import portal_headers
-	reverse_proxy 127.0.0.1:3000
-}
-
-# Expansão modular: cada novo subdomínio ou microserviço ganha um arquivo próprio aqui
+# Outros sites/aplicativos em subdomínios próprios (ex.: app2.walterheck.duckdns.org)
 import /etc/caddy/sites.d/*.caddy
