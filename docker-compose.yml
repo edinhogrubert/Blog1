@@ -1,0 +1,75 @@
+# Docker Compose — Portal Walter Luiz Heck (Node 22 + React + PostgreSQL 16 + Expansão Multi-Subdomínio)
+# Compatível com Oracle Cloud Always Free (1 GB RAM), Ubuntu 24.04 e ambientes locais.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: portal-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${SQL_USER:-portal_app}
+      POSTGRES_PASSWORD: ${SQL_PASSWORD:?Defina SQL_PASSWORD no arquivo .env}
+      POSTGRES_DB: ${SQL_DB_NAME:-portal_walter_heck}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    networks:
+      - portal-internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${SQL_USER:-portal_app} -d ${SQL_DB_NAME:-portal_walter_heck}"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+        reservations:
+          memory: 64M
+
+  portal-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        VITE_GOOGLE_MAPS_API_KEY: ${VITE_GOOGLE_MAPS_API_KEY:-}
+    container_name: portal-app
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${APP_BIND_HOST:-127.0.0.1}:${PORT:-3000}:3000"
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      APP_URL: ${APP_URL:-https://walterheck.duckdns.org}
+      BASE_DOMAIN: ${BASE_DOMAIN:-walterheck.duckdns.org}
+      SQL_HOST: ${SQL_HOST:-postgres}
+      SQL_PORT: ${SQL_PORT:-5432}
+      SQL_USER: ${SQL_USER:-portal_app}
+      SQL_PASSWORD: ${SQL_PASSWORD:?Defina SQL_PASSWORD no arquivo .env}
+      SQL_DB_NAME: ${SQL_DB_NAME:-portal_walter_heck}
+    volumes:
+      - ./uploads:/app/public/assets/uploads
+    networks:
+      - portal-internal
+      - portal-edge
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+        reservations:
+          memory: 128M
+
+networks:
+  # Rede isolada apenas entre a aplicação e o banco PostgreSQL
+  portal-internal:
+    driver: bridge
+  # Rede compartilhada pronta para conectar futuros subdomínios/microserviços na mesma VM
+  portal-edge:
+    name: portal-edge
+    driver: bridge

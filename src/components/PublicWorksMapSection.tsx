@@ -1,6 +1,17 @@
-import L from 'leaflet';
-import { Building2, Filter, Layers, MapPin, Navigation } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  APIProvider,
+  APILoadingStatus,
+  AdvancedMarker,
+  InfoWindow,
+  Map as GoogleMap,
+  Pin,
+  useAdvancedMarkerRef,
+  useApiLoadingStatus,
+  useMap,
+  useMapsLibrary,
+} from '@vis.gl/react-google-maps';
+import { AlertTriangle, Compass, Filter, Layers, Loader2, Map as MapIcon, Satellite } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { InterventionType, PublicWork, WorkStatus } from '../types/portal';
 
 interface PublicWorksMapSectionProps {
@@ -8,6 +19,12 @@ interface PublicWorksMapSectionProps {
   municipalities: string[];
   selectedMunicipalityFilter: string;
 }
+
+type MapTypeOption = 'roadmap' | 'satellite' | 'hybrid';
+
+const DEFAULT_CENTER = { lat: -27.4986, lng: -54.1011 };
+const DEFAULT_ZOOM = 10;
+const MAPS_API_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim() || '';
 
 const INTERVENTION_TYPES: Array<'Todos' | InterventionType> = [
   'Todos',
@@ -27,7 +44,7 @@ const STATUS_FILTERS: Array<'Todos' | WorkStatus> = [
   'Planejada',
 ];
 
-function statusColorHex(status: WorkStatus): string {
+function statusPinColor(status: WorkStatus): string {
   switch (status) {
     case 'Concluída':
       return '#15803D';
@@ -40,6 +57,200 @@ function statusColorHex(status: WorkStatus): string {
   }
 }
 
+function statusTextClass(status: WorkStatus): string {
+  switch (status) {
+    case 'Concluída':
+      return 'text-[#15803D]';
+    case 'Em Execução':
+      return 'text-[#0284C7]';
+    case 'Licitação':
+      return 'text-[#D97706]';
+    default:
+      return 'text-[#57534E]';
+  }
+}
+
+function statusBgClass(status: WorkStatus): string {
+  switch (status) {
+    case 'Concluída':
+      return 'bg-[#15803D]';
+    case 'Em Execução':
+      return 'bg-[#0284C7]';
+    case 'Licitação':
+      return 'bg-[#D97706]';
+    default:
+      return 'bg-[#57534E]';
+  }
+}
+
+function progressWidthClass(percent: number): string {
+  const clamped = Math.max(0, Math.min(100, Math.round(percent / 5) * 5));
+  const map: Record<number, string> = {
+    0: 'w-0',
+    5: 'w-[5%]',
+    10: 'w-[10%]',
+    15: 'w-[15%]',
+    20: 'w-[20%]',
+    25: 'w-1/4',
+    30: 'w-[30%]',
+    35: 'w-[35%]',
+    40: 'w-[40%]',
+    45: 'w-[45%]',
+    50: 'w-1/2',
+    55: 'w-[55%]',
+    60: 'w-[60%]',
+    65: 'w-[65%]',
+    70: 'w-[70%]',
+    75: 'w-3/4',
+    80: 'w-[80%]',
+    85: 'w-[85%]',
+    90: 'w-[90%]',
+    95: 'w-[95%]',
+    100: 'w-full',
+  };
+  return map[clamped] ?? 'w-0';
+}
+
+interface WorkMarkerProps {
+  work: PublicWork;
+  isSelected: boolean;
+  isInfoOpen: boolean;
+  onSelect: (id: string) => void;
+  onCloseInfo: () => void;
+}
+
+function WorkMarker({ work, isSelected, isInfoOpen, onSelect, onCloseInfo }: WorkMarkerProps) {
+  const [markerRef, marker] = useAdvancedMarkerRef();
+  const pinColor = statusPinColor(work.status);
+
+  return (
+    <>
+      <AdvancedMarker
+        ref={markerRef}
+        position={{ lat: work.lat, lng: work.lng }}
+        title={`${work.title} — ${work.municipality}`}
+        zIndex={isSelected ? 20 : 1}
+        onClick={() => onSelect(work.id)}
+      >
+        <Pin
+          background={pinColor}
+          borderColor="#FFFFFF"
+          glyphColor="#FFFFFF"
+          scale={isSelected ? 1.25 : 1}
+        />
+      </AdvancedMarker>
+
+      {isSelected && isInfoOpen && marker && (
+        <InfoWindow anchor={marker} maxWidth={280} onCloseClick={onCloseInfo}>
+          <div className="p-1 text-left font-sans">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-[#0284C7]">
+              {work.interventionType} · {work.municipality}
+            </p>
+            <h4 className="text-sm font-semibold text-[#10241D] mt-0.5 leading-snug">
+              {work.title}
+            </h4>
+            <p className="text-xs text-[#436157] mt-1">{work.neighborhood}</p>
+            <div className="mt-2 pt-2 border-t border-[#E2E8F0] flex items-center justify-between gap-3 text-xs">
+              <span className={`font-semibold ${statusTextClass(work.status)}`}>{work.status}</span>
+              <span className="font-mono font-semibold text-[#10241D]">
+                {work.progressPercent}% concluído
+              </span>
+            </div>
+            <p className="text-[11px] text-[#57534E] mt-1">
+              Investimento:{' '}
+              <strong className="text-[#10241D]">
+                {work.budget.toLocaleString('pt-BR', {
+                  style: 'currency',
+                  currency: 'BRL',
+                  maximumFractionDigits: 0,
+                })}
+              </strong>
+            </p>
+          </div>
+        </InfoWindow>
+      )}
+    </>
+  );
+}
+
+interface MapCameraControllerProps {
+  activeLat: number | null;
+  activeLng: number | null;
+  fitNonce: number;
+  works: PublicWork[];
+}
+
+function MapCameraController({ activeLat, activeLng, fitNonce, works }: MapCameraControllerProps) {
+  const map = useMap();
+  const coreLib = useMapsLibrary('core');
+  const worksRef = useRef(works);
+  worksRef.current = works;
+
+  // Smoothly pan to the newly selected work
+  useEffect(() => {
+    if (!map || activeLat === null || activeLng === null) return;
+    map.panTo({ lat: activeLat, lng: activeLng });
+    const currentZoom = map.getZoom();
+    if (typeof currentZoom === 'number' && currentZoom < 12) {
+      map.setZoom(13);
+    }
+  }, [map, activeLat, activeLng]);
+
+  // Fit bounds when the user clicks "Enquadrar todas" or changes filters
+  useEffect(() => {
+    if (!map || fitNonce === 0) return;
+    const list = worksRef.current;
+    if (list.length === 0) {
+      map.panTo(DEFAULT_CENTER);
+      map.setZoom(DEFAULT_ZOOM);
+      return;
+    }
+    if (list.length === 1) {
+      map.panTo({ lat: list[0].lat, lng: list[0].lng });
+      map.setZoom(14);
+      return;
+    }
+    if (!coreLib) return;
+    const bounds = new coreLib.LatLngBounds();
+    list.forEach((w) => bounds.extend({ lat: w.lat, lng: w.lng }));
+    map.fitBounds(bounds, 48);
+  }, [map, coreLib, fitNonce]);
+
+  return null;
+}
+
+function MapsStatusOverlay() {
+  const status = useApiLoadingStatus();
+
+  if (status === APILoadingStatus.LOADED) {
+    return null;
+  }
+
+  if (status === APILoadingStatus.AUTH_FAILURE || status === APILoadingStatus.FAILED) {
+    return (
+      <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-[#F0F9FF]/95 p-6 text-center">
+        <AlertTriangle className="w-7 h-7 text-amber-600 mb-2" />
+        <p className="text-sm font-semibold text-[#10241D]">
+          Não foi possível carregar o Google Maps no momento
+        </p>
+        <p className="text-xs text-[#436157] mt-1 max-w-md">
+          Verifique a chave da API ou o limite diário da conta. A lista completa de obras ao lado
+          continua disponível para consulta.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#F0F9FF]/80">
+      <div className="flex items-center gap-2 bg-white border border-[#BAE6FD] px-4 py-2.5 text-xs font-medium text-[#10241D] shadow-sm">
+        <Loader2 className="w-4 h-4 animate-spin text-[#0284C7]" />
+        Carregando mapa oficial Google Maps...
+      </div>
+    </div>
+  );
+}
+
 export function PublicWorksMapSection({
   works,
   municipalities,
@@ -50,10 +261,9 @@ export function PublicWorksMapSection({
   const [typeFilter, setTypeFilter] = useState<'Todos' | InterventionType>('Todos');
   const [statusFilter, setStatusFilter] = useState<'Todos' | WorkStatus>('Todos');
   const [selectedWorkId, setSelectedWorkId] = useState<string | null>(works[0]?.id ?? null);
-
-  const mapContainerRef = useRef<HTMLDivElement | null>(null);
-  const mapInstanceRef = useRef<L.Map | null>(null);
-  const markersLayerRef = useRef<L.LayerGroup | null>(null);
+  const [infoOpen, setInfoOpen] = useState<boolean>(true);
+  const [mapType, setMapType] = useState<MapTypeOption>('roadmap');
+  const [fitNonce, setFitNonce] = useState<number>(0);
 
   useEffect(() => {
     if (selectedMunicipalityFilter && munFilter === 'Todas') {
@@ -87,80 +297,14 @@ export function PublicWorksMapSection({
     [filteredWorks, selectedWorkId]
   );
 
-  // Initialize Leaflet map once
-  useEffect(() => {
-    if (!mapContainerRef.current || mapInstanceRef.current) return;
-
-    const map = L.map(mapContainerRef.current, {
-      center: [-27.4986, -54.1011],
-      zoom: 10,
-      scrollWheelZoom: false,
-    });
-
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
-      attribution: '&copy; OpenStreetMap &copy; CARTO',
-      maxZoom: 19,
-    }).addTo(map);
-
-    const layerGroup = L.layerGroup().addTo(map);
-    mapInstanceRef.current = map;
-    markersLayerRef.current = layerGroup;
-
-    const resizeTimer = window.setTimeout(() => {
-      map.invalidateSize();
-    }, 80);
-
-    return () => {
-      window.clearTimeout(resizeTimer);
-      map.remove();
-      mapInstanceRef.current = null;
-      markersLayerRef.current = null;
-    };
+  const handleSelectWork = useCallback((id: string) => {
+    setSelectedWorkId(id);
+    setInfoOpen(true);
   }, []);
 
-  // Sync filtered markers with Leaflet
-  useEffect(() => {
-    const map = mapInstanceRef.current;
-    const layerGroup = markersLayerRef.current;
-    if (!map || !layerGroup) return;
-
-    layerGroup.clearLayers();
-
-    filteredWorks.forEach((work) => {
-      const isSelected = activeWork?.id === work.id;
-      const color = statusColorHex(work.status);
-
-      const marker = L.circleMarker([work.lat, work.lng], {
-        radius: isSelected ? 11 : 8,
-        fillColor: color,
-        color: '#FFFFFF',
-        weight: isSelected ? 3 : 2,
-        opacity: 1,
-        fillOpacity: 0.92,
-      });
-
-      marker.bindTooltip(
-        `<div style="font-family:Plus Jakarta Sans,sans-serif;font-size:12px;">
-          <strong>${work.title}</strong><br/>
-          <span>${work.neighborhood} · ${work.municipality} (${work.progressPercent}%)</span>
-        </div>`,
-        { direction: 'top', offset: [0, -6] }
-      );
-
-      marker.on('click', () => {
-        setSelectedWorkId(work.id);
-      });
-
-      marker.addTo(layerGroup);
-    });
-
-    if (activeWork) {
-      map.panTo([activeWork.lat, activeWork.lng], { animate: true, duration: 0.35 });
-    } else if (filteredWorks.length > 0) {
-      const bounds = L.latLngBounds(filteredWorks.map((w) => [w.lat, w.lng] as [number, number]));
-      map.fitBounds(bounds, { padding: [36, 36], maxZoom: 13 });
-    }
-  }, [filteredWorks, activeWork]);
+  const handleCloseInfo = useCallback(() => {
+    setInfoOpen(false);
+  }, []);
 
   return (
     <section id="mapa-obras" className="py-16 border-b border-[#CBE2DE] bg-white">
@@ -175,8 +319,8 @@ export function PublicWorksMapSection({
             </h2>
           </div>
           <p className="text-sm text-[#436157] max-w-xl leading-relaxed">
-            Acompanhe cada intervenção em execução nos municípios atendidos. Filtre por bairro, tipo
-            de intervenção e andamento físico vinculado aos investimentos regionais.
+            Acompanhe cada intervenção em execução nos municípios atendidos com mapa oficial Google
+            Maps, visão de satélite e detalhamento físico vinculado aos investimentos regionais.
           </p>
         </div>
 
@@ -189,7 +333,10 @@ export function PublicWorksMapSection({
             <select
               id="work-mun-filter"
               value={munFilter}
-              onChange={(e) => setMunFilter(e.target.value)}
+              onChange={(e) => {
+                setMunFilter(e.target.value);
+                setFitNonce((n) => n + 1);
+              }}
               className="w-full bg-white border border-[#DFD9CE] px-3 py-2 text-sm text-[#1C1917] focus:outline-none focus:border-[#14532D]"
             >
               <option value="Todas">Todos os municípios</option>
@@ -208,7 +355,10 @@ export function PublicWorksMapSection({
             <select
               id="work-bairro-filter"
               value={neighborhoodFilter}
-              onChange={(e) => setNeighborhoodFilter(e.target.value)}
+              onChange={(e) => {
+                setNeighborhoodFilter(e.target.value);
+                setFitNonce((n) => n + 1);
+              }}
               className="w-full bg-white border border-[#DFD9CE] px-3 py-2 text-sm text-[#1C1917] focus:outline-none focus:border-[#14532D]"
             >
               {availableNeighborhoods.map((b) => (
@@ -226,7 +376,10 @@ export function PublicWorksMapSection({
             <select
               id="work-type-filter"
               value={typeFilter}
-              onChange={(e) => setTypeFilter(e.target.value as 'Todos' | InterventionType)}
+              onChange={(e) => {
+                setTypeFilter(e.target.value as 'Todos' | InterventionType);
+                setFitNonce((n) => n + 1);
+              }}
               className="w-full bg-white border border-[#DFD9CE] px-3 py-2 text-sm text-[#1C1917] focus:outline-none focus:border-[#14532D]"
             >
               {INTERVENTION_TYPES.map((t) => (
@@ -244,7 +397,10 @@ export function PublicWorksMapSection({
             <select
               id="work-status-filter"
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as 'Todos' | WorkStatus)}
+              onChange={(e) => {
+                setStatusFilter(e.target.value as 'Todos' | WorkStatus);
+                setFitNonce((n) => n + 1);
+              }}
               className="w-full bg-white border border-[#DFD9CE] px-3 py-2 text-sm text-[#1C1917] focus:outline-none focus:border-[#14532D]"
             >
               {STATUS_FILTERS.map((s) => (
@@ -258,26 +414,128 @@ export function PublicWorksMapSection({
 
         {/* Map + Works Sidebar Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-          {/* Interactive Map Canvas */}
+          {/* Interactive Google Maps Canvas */}
           <div className="lg:col-span-7 flex flex-col border border-[#DFD9CE] bg-[#FBF9F5]">
             <div className="px-4 py-2.5 border-b border-[#DFD9CE] flex flex-wrap items-center justify-between gap-2 text-xs text-[#57534E]">
               <span className="inline-flex items-center gap-1.5 font-medium text-[#1C1917]">
                 <Layers className="w-3.5 h-3.5 text-[#14532D]" />
                 {filteredWorks.length} obra(s) exibida(s) no mapa
               </span>
-              <div className="flex flex-wrap items-center gap-3 font-medium">
-                <span>Azul: Em Execução</span>
-                <span aria-hidden="true">·</span>
-                <span>Verde: Concluída</span>
-                <span aria-hidden="true">·</span>
-                <span>Bronze: Licitação</span>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex border border-[#CBE2DE] bg-white overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setMapType('roadmap')}
+                    className={`px-2.5 py-1 inline-flex items-center gap-1 font-medium cursor-pointer transition-colors ${
+                      mapType === 'roadmap'
+                        ? 'bg-[#0284C7] text-white'
+                        : 'text-[#436157] hover:bg-[#F0F9FF]'
+                    }`}
+                  >
+                    <MapIcon className="w-3 h-3" />
+                    Mapa
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMapType('hybrid')}
+                    className={`px-2.5 py-1 inline-flex items-center gap-1 font-medium border-l border-[#CBE2DE] cursor-pointer transition-colors ${
+                      mapType === 'hybrid'
+                        ? 'bg-[#0284C7] text-white'
+                        : 'text-[#436157] hover:bg-[#F0F9FF]'
+                    }`}
+                  >
+                    <Satellite className="w-3 h-3" />
+                    Satélite
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setFitNonce((n) => n + 1)}
+                  className="px-2.5 py-1 border border-[#CBE2DE] bg-white text-[#10241D] hover:bg-[#F0FDF4] inline-flex items-center gap-1 font-medium cursor-pointer transition-colors"
+                >
+                  <Compass className="w-3 h-3 text-[#15803D]" />
+                  Enquadrar todas
+                </button>
               </div>
             </div>
+
+            <div className="px-4 py-1.5 border-b border-[#EAE4DA] bg-white flex flex-wrap items-center gap-4 text-[11px] font-medium text-[#57534E]">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#0284C7] inline-block" />
+                Em Execução
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#15803D] inline-block" />
+                Concluída
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#D97706] inline-block" />
+                Licitação
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#57534E] inline-block" />
+                Planejada
+              </span>
+            </div>
+
             <div
-              ref={mapContainerRef}
-              className="w-full h-[300px] sm:h-[420px] lg:flex-1 min-h-[300px] sm:min-h-[420px]"
-              aria-label="Mapa interativo de obras públicas"
-            />
+              className="relative w-full h-[360px] sm:h-[450px] lg:h-[520px]"
+              aria-label="Mapa interativo de obras públicas no Google Maps"
+            >
+              {MAPS_API_KEY ? (
+                <APIProvider
+                  apiKey={MAPS_API_KEY}
+                  language="pt-BR"
+                  region="BR"
+                  libraries={['marker']}
+                >
+                  <MapsStatusOverlay />
+                  <GoogleMap
+                    className="w-full h-full"
+                    mapId="DEMO_MAP_ID"
+                    defaultCenter={DEFAULT_CENTER}
+                    defaultZoom={DEFAULT_ZOOM}
+                    mapTypeId={mapType}
+                    gestureHandling="cooperative"
+                    streetViewControl={false}
+                    mapTypeControl={false}
+                    fullscreenControl={true}
+                    internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
+                  >
+                    <MapCameraController
+                      activeLat={activeWork ? activeWork.lat : null}
+                      activeLng={activeWork ? activeWork.lng : null}
+                      fitNonce={fitNonce}
+                      works={filteredWorks}
+                    />
+                    {filteredWorks.map((work) => (
+                      <WorkMarker
+                        key={work.id}
+                        work={work}
+                        isSelected={activeWork?.id === work.id}
+                        isInfoOpen={infoOpen}
+                        onSelect={handleSelectWork}
+                        onCloseInfo={handleCloseInfo}
+                      />
+                    ))}
+                  </GoogleMap>
+                </APIProvider>
+              ) : (
+                <div className="w-full h-full flex flex-col items-center justify-center bg-[#F0F9FF] p-6 text-center">
+                  <AlertTriangle className="w-7 h-7 text-[#0284C7] mb-2" />
+                  <p className="text-sm font-semibold text-[#10241D]">
+                    Chave do Google Maps ainda não configurada neste ambiente
+                  </p>
+                  <p className="text-xs text-[#436157] mt-1 max-w-md">
+                    Defina a variável <code className="font-mono">VITE_GOOGLE_MAPS_API_KEY</code>{' '}
+                    no servidor para exibir o mapa interativo. Você ainda pode explorar todas as
+                    obras no painel ao lado.
+                  </p>
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Works Directory & Active Inspector */}
@@ -286,12 +544,10 @@ export function PublicWorksMapSection({
               <div className="border border-[#DFD9CE] bg-[#FBF9F5] p-5">
                 <div className="flex items-center justify-between gap-2 text-xs text-[#57534E] mb-2">
                   <span>
-                    {activeWork.interventionType} · {activeWork.neighborhood} · {activeWork.municipality}
+                    {activeWork.interventionType} · {activeWork.neighborhood} ·{' '}
+                    {activeWork.municipality}
                   </span>
-                  <span
-                    className="font-semibold"
-                    style={{ color: statusColorHex(activeWork.status) }}
-                  >
+                  <span className={`font-semibold ${statusTextClass(activeWork.status)}`}>
                     {activeWork.status}
                   </span>
                 </div>
@@ -309,13 +565,16 @@ export function PublicWorksMapSection({
                       {activeWork.progressPercent}%
                     </span>
                   </div>
-                  <div className="w-full h-2 bg-[#DFD9CE] overflow-hidden">
+                  <div
+                    role="progressbar"
+                    aria-valuenow={activeWork.progressPercent}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-label={`Execução física de ${activeWork.title}`}
+                    className="w-full h-2 bg-[#DFD9CE] overflow-hidden"
+                  >
                     <div
-                      className="h-full transition-all duration-300"
-                      style={{
-                        width: `${activeWork.progressPercent}%`,
-                        backgroundColor: statusColorHex(activeWork.status),
-                      }}
+                      className={`h-full transition-all duration-300 ${statusBgClass(activeWork.status)} ${progressWidthClass(activeWork.progressPercent)}`}
                     />
                   </div>
                 </div>
@@ -364,6 +623,7 @@ export function PublicWorksMapSection({
                     setNeighborhoodFilter('Todos');
                     setTypeFilter('Todos');
                     setStatusFilter('Todos');
+                    setFitNonce((n) => n + 1);
                   }}
                   className="mt-3 px-3 py-1.5 text-xs font-medium bg-[#14532D] hover:bg-[#0F3D21] text-white cursor-pointer"
                 >
@@ -380,9 +640,9 @@ export function PublicWorksMapSection({
                   <button
                     key={work.id}
                     type="button"
-                    onClick={() => setSelectedWorkId(work.id)}
+                    onClick={() => handleSelectWork(work.id)}
                     className={`w-full text-left px-4 py-3 transition-colors flex items-start justify-between gap-3 cursor-pointer ${
-                      selected ? 'bg-[#F3EFE8]' : 'hover:bg-[#FBF9F5]'
+                      selected ? 'bg-[#F0F9FF]' : 'hover:bg-[#FBF9F5]'
                     }`}
                   >
                     <div className="min-w-0">

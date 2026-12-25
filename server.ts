@@ -1,28 +1,46 @@
 import crypto from 'crypto';
+import dotenv from 'dotenv';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import dotenv from 'dotenv';
+import {
+  BOOTSTRAP_ADMIN_EMAIL,
+  countAdminCredentials,
+  deleteLocalCredential,
+  deleteSubdomain,
+  ensureDefaultSubdomains,
+  findCredentialByEmail,
+  findSubdomainBySlug,
+  listRecentAuditLogs,
+  listSafeCredentials,
+  listSubdomains,
+  markCredentialLogin,
+  recordAuditLog,
+  toggleSubdomainActive,
+  upsertLocalCredential,
+  upsertSubdomain,
+  verifyPassword,
+} from './src/db/repository.ts';
+import {
+  issueLocalSessionToken,
+  requireAdmin,
+  requireAuth,
+  requireStaff,
+  type AuthRequest,
+} from './src/middleware/auth.ts';
 
 dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const uploadsDir = path.resolve(__dirname, 'public/assets/uploads');
-const firebaseConfigPath = path.resolve(__dirname, 'firebase-applet-config.json');
+const appRoot = path.basename(__dirname) === 'dist-server' ? path.resolve(__dirname, '..') : __dirname;
+const uploadsDir = path.resolve(appRoot, 'public/assets/uploads');
 
-function getFirebaseWebApiKey(): string {
-  try {
-    const raw = fs.readFileSync(firebaseConfigPath, 'utf-8');
-    const parsed = JSON.parse(raw) as { apiKey?: string };
-    return typeof parsed.apiKey === 'string' ? parsed.apiKey : '';
-  } catch {
-    return '';
-  }
-}
-
-const PORT = 3000;
+const PORT = Number(process.env['PORT'] || 3000);
+const VALID_PORTAL_PAGES = new Set(['inicio', 'jornal', 'palestras', 'obras', 'sobre', 'participar']);
+const SLUG_REGEX = /^[a-z0-9][a-z0-9-]{0,38}$/;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 interface CacheEntry<T> {
   data: T;
@@ -42,87 +60,585 @@ async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutM
   }
 }
 
+function getConfiguredBaseDomain(req: express.Request): string {
+  const envDomain = process.env['BASE_DOMAIN']?.trim();
+  if (envDomain) {
+    return envDomain.replace(/^https?:\/\//i, '').replace(/\/.*$/, '').toLowerCase();
+  }
+  const appUrl = process.env['APP_URL']?.trim();
+  if (appUrl) {
+    try {
+      return new URL(appUrl).hostname.toLowerCase();
+    } catch {
+      // ignore invalid APP_URL
+    }
+  }
+  const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || 'localhost').split(',')[0].trim();
+  return hostHeader.split(':')[0].toLowerCase();
+}
+
+function extractSubdomainSlug(hostHeader: string, baseDomain: string): string | null {
+  const host = hostHeader.split(',')[0].trim().split(':')[0].toLowerCase();
+  if (!host || host === 'localhost' || /^\d+\.\d+\.\d+\.\d+$/.test(host)) {
+    return null;
+  }
+  if (baseDomain && host.endsWith(`.${baseDomain}`)) {
+    const candidate = host.slice(0, -(baseDomain.length + 1));
+    if (candidate && candidate !== 'www' && SLUG_REGEX.test(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+function safeCompareStrings(a: string, b: string): boolean {
+  const aBuf = Buffer.from(a, 'utf-8');
+  const bBuf = Buffer.from(b, 'utf-8');
+  if (aBuf.length !== bBuf.length) return false;
+  return crypto.timingSafeEqual(aBuf, bBuf);
+}
+
+function validateTargetValue(targetType: string, targetValue: string): string | null {
+  const trimmed = targetValue.trim();
+  if (targetType === 'portal_page') {
+    if (!VALID_PORTAL_PAGES.has(trimmed)) {
+      return 'Página de destino inválida. Use: inicio, jornal, palestras, obras, sobre ou participar.';
+    }
+    return null;
+  }
+  if (targetType === 'redirect') {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        return 'URL de redirecionamento deve começar com https:// ou http://.';
+      }
+      return null;
+    } catch {
+      return 'URL de redirecionamento inválida.';
+    }
+  }
+  if (targetType === 'proxy_service') {
+    if (!/^https?:\/\/[a-zA-Z0-9._-]+(:\d{2,5})?$/.test(trimmed)) {
+      return 'Destino de serviço interno inválido (ex.: http://127.0.0.1:4001 ou http://meu-app:3001).';
+    }
+    return null;
+  }
+  return 'Tipo de destino inválido.';
+}
+
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '1mb' }));
+
+  // Lightweight modern security headers (keeping iframe preview compatible)
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    next();
+  });
 
   // Serve user-uploaded visual editor images in both dev and production
   fs.mkdirSync(uploadsDir, { recursive: true });
   app.use('/assets/uploads', express.static(uploadsDir));
 
-  // Authenticated Image Upload for Visual Page Builder (Admin / Gestor)
-  app.post('/api/media/upload', express.json({ limit: '6mb' }), async (req, res) => {
+  // Health checks (supports both /api/health and /api/v1/health for deploy.sh)
+  const healthHandler = (_req: express.Request, res: express.Response) => {
+    res.json({ ok: true, service: 'portal-walter-heck', timestamp: new Date().toISOString() });
+  };
+  app.get('/api/health', healthHandler);
+  app.get('/api/v1/health', healthHandler);
+
+  // ============================================================================
+  // MULTI-SUBDOMAIN & SITE CONTEXT RESOLUTION (PostgreSQL-backed)
+  // ============================================================================
+  app.get('/api/site-context', async (req, res) => {
+    const baseDomain = getConfiguredBaseDomain(req);
+    const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '');
+    const previewSlug = typeof req.query.sub === 'string' ? req.query.sub.trim().toLowerCase() : '';
+    const detectedSlug =
+      (previewSlug && SLUG_REGEX.test(previewSlug) ? previewSlug : null) ||
+      extractSubdomainSlug(hostHeader, baseDomain);
+
     try {
-      const authHeader = req.headers.authorization || '';
-      const idToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-      if (!idToken) {
-        res.status(401).json({ error: 'Autenticação necessária para enviar imagens.' });
-        return;
+      await ensureDefaultSubdomains(baseDomain);
+      const activeSubdomains = await listSubdomains(true);
+      let activeSubdomain = detectedSlug ? await findSubdomainBySlug(detectedSlug) : null;
+      if (activeSubdomain && !activeSubdomain.active) {
+        activeSubdomain = null;
       }
 
-      const apiKey = getFirebaseWebApiKey();
-      if (!apiKey) {
-        res.status(500).json({ error: 'Configuração de autenticação indisponível no servidor.' });
-        return;
-      }
-
-      const verifyRes = await fetchWithTimeout(
-        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ idToken }),
-        }
-      );
-
-      if (!verifyRes.ok) {
-        res.status(401).json({ error: 'Sessão inválida ou expirada. Faça login novamente.' });
-        return;
-      }
-
-      const verifyData = (await verifyRes.json()) as {
-        users?: Array<{ email?: string; emailVerified?: boolean }>;
-      };
-      const verifiedUser = verifyData.users?.[0];
-      if (!verifiedUser?.email || verifiedUser.emailVerified !== true) {
-        res.status(403).json({ error: 'Conta sem e-mail verificado não autorizada para envio.' });
-        return;
-      }
-
-      const dataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl : '';
-      const match = dataUrl.match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
-      if (!match) {
-        res.status(400).json({ error: 'Formato inválido. Envie JPG, PNG ou WEBP.' });
-        return;
-      }
-
-      const mime = match[1];
-      const buffer = Buffer.from(match[2], 'base64');
-      if (buffer.length === 0 || buffer.length > 4 * 1024 * 1024) {
-        res.status(400).json({ error: 'A imagem deve ter no máximo 4 MB.' });
-        return;
-      }
-
-      const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
-      const filename = `img-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${ext}`;
-      const targetPath = path.join(uploadsDir, filename);
-
-      fs.mkdirSync(uploadsDir, { recursive: true });
-      fs.writeFileSync(targetPath, buffer);
-
-      res.json({ url: `/assets/uploads/${filename}` });
+      res.json({
+        baseDomain,
+        host: hostHeader.split(',')[0].trim(),
+        activeSubdomain,
+        subdomains: activeSubdomains,
+      });
     } catch (error) {
-      res.status(500).json({
-        error: 'Não foi possível salvar a imagem enviada.',
-        detail: error instanceof Error ? error.message : 'Erro interno',
+      console.error('Failed to resolve site context:', error);
+      res.json({
+        baseDomain,
+        host: hostHeader.split(',')[0].trim(),
+        activeSubdomain: null,
+        subdomains: [],
       });
     }
   });
 
-  // Health check
-  app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, timestamp: new Date().toISOString() });
+  // ============================================================================
+  // POSTGRESQL PASSWORD AUTH (scrypt + timingSafeEqual + One-Time First-Run Setup)
+  // ============================================================================
+  app.get('/api/auth/local/status', async (_req, res) => {
+    try {
+      const envPasscodeConfigured = Boolean(process.env['ADMIN_PASSCODE']?.trim());
+      const adminCount = await countAdminCredentials();
+      res.json({
+        initialized: adminCount > 0 || envPasscodeConfigured,
+        hasDatabaseAdmin: adminCount > 0,
+        envPasscodeConfigured,
+      });
+    } catch (error) {
+      console.error('Failed to check local auth status:', error);
+      res.status(500).json({ error: 'Não foi possível verificar o status de acesso local.' });
+    }
   });
+
+  app.post('/api/auth/local/setup', async (req, res) => {
+    try {
+      const envPasscodeConfigured = Boolean(process.env['ADMIN_PASSCODE']?.trim());
+      const existingAdmins = await countAdminCredentials();
+      if (existingAdmins > 0 || envPasscodeConfigured) {
+        res.status(409).json({
+          error: 'O acesso administrativo local já foi configurado. Faça login normalmente.',
+        });
+        return;
+      }
+
+      const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+      const displayName =
+        typeof req.body?.displayName === 'string' && req.body.displayName.trim().length >= 2
+          ? req.body.displayName.trim()
+          : 'Administrador Principal';
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+      if (!EMAIL_REGEX.test(email)) {
+        res.status(400).json({ error: 'Informe um e-mail válido.' });
+        return;
+      }
+      if (password.length < 8 || password.length > 128) {
+        res.status(400).json({ error: 'A senha deve ter entre 8 e 128 caracteres.' });
+        return;
+      }
+
+      const created = await upsertLocalCredential({
+        email,
+        displayName,
+        password,
+        role: 'admin',
+        municipality: 'Crissiumal',
+      });
+
+      const token = issueLocalSessionToken({
+        credentialId: created.id,
+        email: created.email,
+        displayName: created.displayName,
+        role: 'admin',
+        municipality: created.municipality,
+      });
+
+      await recordAuditLog({
+        actorEmail: created.email,
+        actorRole: 'admin',
+        action: 'local_admin_setup',
+        target: created.email,
+        details: 'Credencial administrativa inicial criada com hash scrypt no PostgreSQL.',
+      });
+
+      res.status(201).json({
+        token,
+        user: {
+          uid: `local:${created.id}`,
+          email: created.email,
+          displayName: created.displayName,
+          role: 'admin',
+          municipality: created.municipality,
+        },
+      });
+    } catch (error) {
+      console.error('Failed to setup local admin:', error);
+      res.status(500).json({ error: 'Não foi possível criar a senha inicial no PostgreSQL.' });
+    }
+  });
+
+  app.post('/api/auth/local/login', async (req, res) => {
+    try {
+      const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+
+      if (!email || !password) {
+        res.status(400).json({ error: 'Informe e-mail e senha.' });
+        return;
+      }
+
+      // Check ADMIN_PASSCODE env override first when configured
+      const envPasscode = process.env['ADMIN_PASSCODE']?.trim();
+      if (
+        envPasscode &&
+        email === BOOTSTRAP_ADMIN_EMAIL.toLowerCase() &&
+        safeCompareStrings(password, envPasscode)
+      ) {
+        const token = issueLocalSessionToken({
+          credentialId: 0,
+          email,
+          displayName: 'Administrador (Ambiente)',
+          role: 'admin',
+          municipality: 'Crissiumal',
+        });
+        await recordAuditLog({
+          actorEmail: email,
+          actorRole: 'admin',
+          action: 'local_login_env',
+          target: email,
+          details: 'Login via ADMIN_PASSCODE de ambiente.',
+        });
+        res.json({
+          token,
+          user: {
+            uid: 'local:0',
+            email,
+            displayName: 'Administrador (Ambiente)',
+            role: 'admin',
+            municipality: 'Crissiumal',
+          },
+        });
+        return;
+      }
+
+      const credential = await findCredentialByEmail(email);
+      if (!credential || !credential.active || !verifyPassword(password, credential.passwordHash)) {
+        res.status(401).json({ error: 'E-mail ou senha incorretos.' });
+        return;
+      }
+
+      await markCredentialLogin(credential.id);
+      const role: 'admin' | 'gestor' = credential.role === 'admin' ? 'admin' : 'gestor';
+      const token = issueLocalSessionToken({
+        credentialId: credential.id,
+        email: credential.email,
+        displayName: credential.displayName,
+        role,
+        municipality: credential.municipality,
+      });
+
+      await recordAuditLog({
+        actorEmail: credential.email,
+        actorRole: role,
+        action: 'local_login',
+        target: credential.email,
+        details: 'Login autenticado com senha scrypt no PostgreSQL.',
+      });
+
+      res.json({
+        token,
+        user: {
+          uid: `local:${credential.id}`,
+          email: credential.email,
+          displayName: credential.displayName,
+          role,
+          municipality: credential.municipality,
+        },
+      });
+    } catch (error) {
+      console.error('Local login error:', error);
+      res.status(500).json({ error: 'Não foi possível validar o login no momento.' });
+    }
+  });
+
+  // ============================================================================
+  // PROTECTED POSTGRESQL ADMIN ROUTES (Credentials, Subdomains, Audit Logs)
+  // ============================================================================
+  app.get('/api/admin/credentials', requireAuth, requireAdmin, async (_req, res) => {
+    try {
+      const credentials = await listSafeCredentials();
+      res.json({ credentials });
+    } catch (error) {
+      console.error('Failed to list credentials:', error);
+      res.status(500).json({ error: 'Erro ao carregar contas de acesso.' });
+    }
+  });
+
+  app.post('/api/admin/credentials', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
+    try {
+      const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+      const displayName =
+        typeof req.body?.displayName === 'string' ? req.body.displayName.trim() : '';
+      const password = typeof req.body?.password === 'string' ? req.body.password : '';
+      const role: 'admin' | 'gestor' = req.body?.role === 'admin' ? 'admin' : 'gestor';
+      const municipality =
+        typeof req.body?.municipality === 'string' && req.body.municipality.trim()
+          ? req.body.municipality.trim()
+          : 'Crissiumal';
+
+      if (!EMAIL_REGEX.test(email)) {
+        res.status(400).json({ error: 'Informe um e-mail válido.' });
+        return;
+      }
+      if (displayName.length < 2 || displayName.length > 80) {
+        res.status(400).json({ error: 'Informe o nome completo do gestor (2 a 80 caracteres).' });
+        return;
+      }
+      if (password.length < 8 || password.length > 128) {
+        res.status(400).json({ error: 'A senha deve conter no mínimo 8 caracteres.' });
+        return;
+      }
+
+      const saved = await upsertLocalCredential({
+        email,
+        displayName,
+        password,
+        role,
+        municipality,
+        createdByUserId: req.actor?.dbUserId ?? null,
+      });
+
+      await recordAuditLog({
+        actorEmail: req.actor!.email,
+        actorRole: req.actor!.role,
+        action: 'upsert_credential',
+        target: saved.email,
+        details: `Conta ${saved.role} (${saved.municipality}) criada/atualizada com hash scrypt.`,
+      });
+
+      res.status(201).json({ credential: saved });
+    } catch (error) {
+      console.error('Failed to save credential:', error);
+      res.status(500).json({ error: 'Não foi possível salvar a credencial.' });
+    }
+  });
+
+  app.delete('/api/admin/credentials/:id', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params['id']);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ error: 'ID inválido.' });
+        return;
+      }
+      const deleted = await deleteLocalCredential(id);
+      if (!deleted) {
+        res.status(404).json({ error: 'Credencial não encontrada.' });
+        return;
+      }
+      await recordAuditLog({
+        actorEmail: req.actor!.email,
+        actorRole: req.actor!.role,
+        action: 'delete_credential',
+        target: deleted.email,
+        details: 'Credencial local removida do PostgreSQL.',
+      });
+      res.json({ deleted });
+    } catch (error) {
+      console.error('Failed to delete credential:', error);
+      res.status(500).json({ error: 'Não foi possível excluir a credencial.' });
+    }
+  });
+
+  app.get('/api/admin/subdomains', requireAuth, requireStaff, async (req, res) => {
+    try {
+      const baseDomain = getConfiguredBaseDomain(req);
+      await ensureDefaultSubdomains(baseDomain);
+      const subdomains = await listSubdomains(false);
+      res.json({ baseDomain, subdomains });
+    } catch (error) {
+      console.error('Failed to load subdomains:', error);
+      res.status(500).json({ error: 'Não foi possível carregar os subdomínios.' });
+    }
+  });
+
+  app.post('/api/admin/subdomains', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
+    try {
+      const baseDomain = getConfiguredBaseDomain(req);
+      const slug = typeof req.body?.slug === 'string' ? req.body.slug.trim().toLowerCase() : '';
+      const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+      const description =
+        typeof req.body?.description === 'string' ? req.body.description.trim() : '';
+      const targetType: 'portal_page' | 'proxy_service' | 'redirect' =
+        req.body?.targetType === 'proxy_service'
+          ? 'proxy_service'
+          : req.body?.targetType === 'redirect'
+          ? 'redirect'
+          : 'portal_page';
+      const targetValue =
+        typeof req.body?.targetValue === 'string' ? req.body.targetValue.trim() : '';
+      const themeAccent: 'sky' | 'agro' = req.body?.themeAccent === 'agro' ? 'agro' : 'sky';
+      const customHostname =
+        typeof req.body?.hostname === 'string' && req.body.hostname.trim().length > 0
+          ? req.body.hostname.trim().toLowerCase()
+          : `${slug}.${baseDomain}`;
+
+      if (!SLUG_REGEX.test(slug)) {
+        res.status(400).json({
+          error: 'Subdomínio inválido. Use apenas letras minúsculas, números e hífen (ex.: eventos, agro, radio).',
+        });
+        return;
+      }
+      if (!/^[a-z0-9.-]{3,120}$/.test(customHostname)) {
+        res.status(400).json({ error: 'Hostname inválido.' });
+        return;
+      }
+      if (title.length < 2 || title.length > 90) {
+        res.status(400).json({ error: 'Informe um título entre 2 e 90 caracteres.' });
+        return;
+      }
+
+      const targetErr = validateTargetValue(targetType, targetValue);
+      if (targetErr) {
+        res.status(400).json({ error: targetErr });
+        return;
+      }
+
+      const saved = await upsertSubdomain({
+        slug,
+        hostname: customHostname,
+        title,
+        description: description || `Ambiente dedicado ${slug}`,
+        targetType,
+        targetValue,
+        themeAccent,
+        active: true,
+        createdByUserId: req.actor?.dbUserId ?? null,
+      });
+
+      await recordAuditLog({
+        actorEmail: req.actor!.email,
+        actorRole: req.actor!.role,
+        action: 'upsert_subdomain',
+        target: saved.hostname,
+        details: `Destino ${saved.targetType}: ${saved.targetValue}`,
+      });
+
+      res.status(201).json({ subdomain: saved });
+    } catch (error) {
+      console.error('Failed to save subdomain:', error);
+      res.status(500).json({ error: 'Não foi possível salvar o subdomínio.' });
+    }
+  });
+
+  app.patch('/api/admin/subdomains/:id', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params['id']);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ error: 'ID inválido.' });
+        return;
+      }
+      const active = Boolean(req.body?.active);
+      const updated = await toggleSubdomainActive(id, active);
+      if (!updated) {
+        res.status(404).json({ error: 'Subdomínio não encontrado.' });
+        return;
+      }
+      await recordAuditLog({
+        actorEmail: req.actor!.email,
+        actorRole: req.actor!.role,
+        action: 'toggle_subdomain',
+        target: updated.hostname,
+        details: active ? 'Ativado' : 'Desativado',
+      });
+      res.json({ subdomain: updated });
+    } catch (error) {
+      console.error('Failed to toggle subdomain:', error);
+      res.status(500).json({ error: 'Não foi possível atualizar o subdomínio.' });
+    }
+  });
+
+  app.delete('/api/admin/subdomains/:id', requireAuth, requireAdmin, async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params['id']);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ error: 'ID inválido.' });
+        return;
+      }
+      const deleted = await deleteSubdomain(id);
+      if (!deleted) {
+        res.status(404).json({ error: 'Subdomínio não encontrado.' });
+        return;
+      }
+      await recordAuditLog({
+        actorEmail: req.actor!.email,
+        actorRole: req.actor!.role,
+        action: 'delete_subdomain',
+        target: deleted.slug,
+        details: 'Subdomínio removido.',
+      });
+      res.json({ deleted });
+    } catch (error) {
+      console.error('Failed to delete subdomain:', error);
+      res.status(500).json({ error: 'Não foi possível excluir o subdomínio.' });
+    }
+  });
+
+  app.get('/api/admin/audit', requireAuth, requireStaff, async (_req, res) => {
+    try {
+      const logs = await listRecentAuditLogs(25);
+      res.json({ logs });
+    } catch (error) {
+      console.error('Failed to load audit logs:', error);
+      res.status(500).json({ error: 'Não foi possível carregar o histórico.' });
+    }
+  });
+
+  // ============================================================================
+  // AUTHENTICATED IMAGE UPLOAD FOR VISUAL PAGE BUILDER (Firebase Admin or Local Staff)
+  // ============================================================================
+  app.post(
+    '/api/media/upload',
+    express.json({ limit: '6mb' }),
+    requireAuth,
+    requireStaff,
+    async (req: AuthRequest, res) => {
+      try {
+        const dataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl : '';
+        const match = dataUrl.match(/^data:(image\/(?:jpeg|jpg|png|webp));base64,([A-Za-z0-9+/=]+)$/);
+        if (!match) {
+          res.status(400).json({ error: 'Formato inválido. Envie JPG, PNG ou WEBP.' });
+          return;
+        }
+
+        const mime = match[1];
+        const buffer = Buffer.from(match[2], 'base64');
+        if (buffer.length === 0 || buffer.length > 4 * 1024 * 1024) {
+          res.status(400).json({ error: 'A imagem deve ter no máximo 4 MB.' });
+          return;
+        }
+
+        const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
+        const filename = `img-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${ext}`;
+        const targetPath = path.resolve(uploadsDir, filename);
+
+        if (!targetPath.startsWith(uploadsDir + path.sep)) {
+          res.status(400).json({ error: 'Caminho de arquivo inválido.' });
+          return;
+        }
+
+        fs.mkdirSync(uploadsDir, { recursive: true });
+        fs.writeFileSync(targetPath, buffer);
+
+        await recordAuditLog({
+          actorEmail: req.actor!.email,
+          actorRole: req.actor!.role,
+          action: 'media_upload',
+          target: filename,
+          details: `Upload de imagem (${Math.round(buffer.length / 1024)} KB).`,
+        });
+
+        res.json({ url: `/assets/uploads/${filename}` });
+      } catch (error) {
+        console.error('Media upload error:', error);
+        res.status(500).json({
+          error: 'Não foi possível salvar a imagem enviada.',
+        });
+      }
+    }
+  );
 
   // Real-time weather & rain forecast via Open-Meteo API
   app.get('/api/weather', async (req, res) => {
@@ -315,7 +831,7 @@ async function startServer() {
       valorPago: string;
     }> = [];
 
-    const transparenciaKey = process.env.TRANSPARENCIA_API_KEY?.trim();
+    const transparenciaKey = process.env['TRANSPARENCIA_API_KEY']?.trim();
     if (transparenciaKey) {
       try {
         const tRes = await fetchWithTimeout(
@@ -370,7 +886,7 @@ async function startServer() {
     res.json(result);
   });
 
-  if (process.env.NODE_ENV !== 'production') {
+  if (process.env['NODE_ENV'] !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -378,8 +894,11 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
+    const distDir = path.resolve(appRoot, 'dist');
+    const publicDir = path.resolve(appRoot, 'public');
+    app.use('/assets/uploads', express.static(uploadsDir));
     app.use(express.static(distDir));
+    app.use(express.static(publicDir));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });

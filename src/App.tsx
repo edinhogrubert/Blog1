@@ -153,12 +153,19 @@ export default function App() {
   const [savedVisualConfig, setSavedVisualConfig] = useState<VisualBuilderConfig>(
     DEFAULT_VISUAL_BUILDER_CONFIG
   );
+  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
 
   // Proposal comment form state
   const [propAuthor, setPropAuthor] = useState('');
   const [propMun, setPropMun] = useState('Crissiumal');
   const [propContent, setPropContent] = useState('');
   const [propCommentSaved, setPropCommentSaved] = useState(false);
+
+  useEffect(() => {
+    const handleQuotaExceeded = () => setGmpQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', handleQuotaExceeded);
+    return () => window.removeEventListener('gmp-quota-exceeded', handleQuotaExceeded);
+  }, []);
 
   const openPage = useCallback((page: PortalPage) => {
     setActivePage(page);
@@ -178,6 +185,35 @@ export default function App() {
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  // Resolve subdomain routing (e.g. palestras.seudominio.com or ?sub=obras) from PostgreSQL registry
+  useEffect(() => {
+    if (typeof window === 'undefined' || window.location.hash) return;
+    const params = new URLSearchParams(window.location.search);
+    const subParam = params.get('sub');
+    const url = subParam
+      ? `/api/site-context?sub=${encodeURIComponent(subParam)}`
+      : '/api/site-context';
+
+    fetch(url)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        const activeSub = data?.activeSubdomain;
+        if (!activeSub) return;
+        if (activeSub.targetType === 'portal_page' && typeof activeSub.targetValue === 'string') {
+          setActivePage(resolvePageFromHash(activeSub.targetValue));
+        } else if (
+          activeSub.targetType === 'redirect' &&
+          typeof activeSub.targetValue === 'string' &&
+          /^https?:\/\//i.test(activeSub.targetValue)
+        ) {
+          window.location.assign(activeSub.targetValue);
+        }
+      })
+      .catch(() => {
+        // Ignore if offline or before DB schema push
+      });
   }, []);
 
   useEffect(() => {
@@ -264,60 +300,78 @@ export default function App() {
   );
 
   return (
-    <VisualEditorProvider
-      savedConfig={savedVisualConfig}
-      canEdit={canEditVisual}
-      activePage={activePage}
-      onRequestAuth={() => setAdminOpen(true)}
-    >
-      <PortalAppShell
+    <>
+      {gmpQuotaExceeded && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+        </div>
+      )}
+      <VisualEditorProvider
+        savedConfig={savedVisualConfig}
+        canEdit={canEditVisual}
         activePage={activePage}
-        openPage={openPage}
-        currentPageMeta={currentPageMeta}
-        effectiveAppearance={effectiveAppearance}
-        savedAppearance={savedAppearance}
-        setPreviewAppearance={setPreviewAppearance}
-        municipalities={municipalities}
-        municipalityNames={municipalityNames}
-        selectedMunicipality={selectedMunicipality}
-        setSelectedMunicipality={setSelectedMunicipality}
-        articles={articles}
-        proposals={proposals}
-        amendments={amendments}
-        works={works}
-        documents={documents}
-        mediaItems={mediaItems}
-        alerts={alerts}
-        comments={comments}
-        ratings={ratings}
-        newsletterEditions={newsletterEditions}
-        totalAmendmentsAllocated={totalAmendmentsAllocated}
-        selectedArticle={selectedArticle}
-        setSelectedArticle={setSelectedArticle}
-        selectedProposal={selectedProposal}
-        setSelectedProposal={setSelectedProposal}
-        propAuthor={propAuthor}
-        setPropAuthor={setPropAuthor}
-        propMun={propMun}
-        setPropMun={setPropMun}
-        propContent={propContent}
-        setPropContent={setPropContent}
-        propCommentSaved={propCommentSaved}
-        setPropCommentSaved={setPropCommentSaved}
-        proposalComments={proposalComments}
-        handleProposalCommentSubmit={handleProposalCommentSubmit}
-        searchOpen={searchOpen}
-        setSearchOpen={setSearchOpen}
-        adminOpen={adminOpen}
-        setAdminOpen={setAdminOpen}
-        mobileNavOpen={mobileNavOpen}
-        setMobileNavOpen={setMobileNavOpen}
-        userProfile={userProfile}
-        handleOpenArticleFromSearch={handleOpenArticleFromSearch}
-        navigateToSection={navigateToSection}
-      />
-      <VisualEditorOverlay />
-    </VisualEditorProvider>
+        onRequestAuth={() => setAdminOpen(true)}
+      >
+        <PortalAppShell
+          activePage={activePage}
+          openPage={openPage}
+          currentPageMeta={currentPageMeta}
+          effectiveAppearance={effectiveAppearance}
+          savedAppearance={savedAppearance}
+          setPreviewAppearance={setPreviewAppearance}
+          municipalities={municipalities}
+          municipalityNames={municipalityNames}
+          selectedMunicipality={selectedMunicipality}
+          setSelectedMunicipality={setSelectedMunicipality}
+          articles={articles}
+          proposals={proposals}
+          amendments={amendments}
+          works={works}
+          documents={documents}
+          mediaItems={mediaItems}
+          alerts={alerts}
+          comments={comments}
+          ratings={ratings}
+          newsletterEditions={newsletterEditions}
+          totalAmendmentsAllocated={totalAmendmentsAllocated}
+          selectedArticle={selectedArticle}
+          setSelectedArticle={setSelectedArticle}
+          selectedProposal={selectedProposal}
+          setSelectedProposal={setSelectedProposal}
+          propAuthor={propAuthor}
+          setPropAuthor={setPropAuthor}
+          propMun={propMun}
+          setPropMun={setPropMun}
+          propContent={propContent}
+          setPropContent={setPropContent}
+          propCommentSaved={propCommentSaved}
+          setPropCommentSaved={setPropCommentSaved}
+          proposalComments={proposalComments}
+          handleProposalCommentSubmit={handleProposalCommentSubmit}
+          searchOpen={searchOpen}
+          setSearchOpen={setSearchOpen}
+          adminOpen={adminOpen}
+          setAdminOpen={setAdminOpen}
+          mobileNavOpen={mobileNavOpen}
+          setMobileNavOpen={setMobileNavOpen}
+          userProfile={userProfile}
+          handleOpenArticleFromSearch={handleOpenArticleFromSearch}
+          navigateToSection={navigateToSection}
+        />
+        <VisualEditorOverlay />
+      </VisualEditorProvider>
+    </>
   );
 }
 

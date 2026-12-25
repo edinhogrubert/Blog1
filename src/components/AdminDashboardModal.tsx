@@ -11,6 +11,7 @@ import {
   Mail,
   Pencil,
   RotateCcw,
+  Server,
   Shield,
   SlidersHorizontal,
   Trash2,
@@ -18,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { AdminInfrastructureTab } from './AdminInfrastructureTab';
 import { SENATOR_PORTRAIT_URL } from '../data/seedData';
 import {
   DEFAULT_APPEARANCE_SETTINGS,
@@ -88,7 +90,14 @@ interface AdminDashboardModalProps {
   onPreviewAppearance: (settings: SiteAppearanceSettings | null) => void;
 }
 
-type AdminTab = 'metrics' | 'appearance' | 'requests' | 'cms' | 'alerts_newsletter' | 'team';
+type AdminTab =
+  | 'metrics'
+  | 'appearance'
+  | 'requests'
+  | 'cms'
+  | 'alerts_newsletter'
+  | 'team'
+  | 'infrastructure';
 
 export function AdminDashboardModal({
   open,
@@ -110,6 +119,18 @@ export function AdminDashboardModal({
   const [activeTab, setActiveTab] = useState<AdminTab>('metrics');
   const [authError, setAuthError] = useState('');
   const [seedingMsg, setSeedingMsg] = useState('');
+
+  // Local PostgreSQL password auth state (token kept strictly in React memory)
+  const [localToken, setLocalToken] = useState<string | null>(null);
+  const [localUser, setLocalUser] = useState<UserProfile | null>(null);
+  const [localStatus, setLocalStatus] = useState<{
+    initialized: boolean;
+    envPasscodeConfigured: boolean;
+  } | null>(null);
+  const [localEmail, setLocalEmail] = useState('');
+  const [localName, setLocalName] = useState('');
+  const [localPassword, setLocalPassword] = useState('');
+  const [localBusy, setLocalBusy] = useState(false);
 
   // Appearance / Transparency draft state
   const [draftAppearance, setDraftAppearance] = useState<SiteAppearanceSettings>(appearance);
@@ -183,17 +204,31 @@ export function AdminDashboardModal({
   const [nlHighlights, setNlHighlights] = useState('');
   const [feedbackBanner, setFeedbackBanner] = useState('');
 
+  const effectiveUser = userProfile || localUser;
+
   const isAdmin =
-    userProfile?.role === 'admin' ||
-    userProfile?.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
-  const isGestor = userProfile?.role === 'gestor';
+    effectiveUser?.role === 'admin' ||
+    effectiveUser?.email?.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase();
+  const isGestor = effectiveUser?.role === 'gestor';
   const isStaff = isAdmin || isGestor;
 
   useEffect(() => {
     if (open) {
       setDraftAppearance(appearance);
+      if (!effectiveUser) {
+        fetch('/api/auth/local/status')
+          .then((r) => (r.ok ? r.json() : null))
+          .then((d) => {
+            if (d && typeof d.initialized === 'boolean') {
+              setLocalStatus(d);
+            }
+          })
+          .catch(() => {
+            // Optional fallback when offline
+          });
+      }
     }
-  }, [open, appearance]);
+  }, [open, appearance, effectiveUser]);
 
   useEffect(() => {
     if (!open || !isStaff) return;
@@ -258,6 +293,41 @@ export function AdminDashboardModal({
       setAuthError(
         err instanceof Error ? err.message : 'Não foi possível concluir o login com Google.'
       );
+    }
+  };
+
+  const handleLocalAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError('');
+    setLocalBusy(true);
+    try {
+      const isSetupMode = localStatus !== null && !localStatus.initialized;
+      const endpoint = isSetupMode ? '/api/auth/local/setup' : '/api/auth/local/login';
+      const payload = isSetupMode
+        ? { email: localEmail, displayName: localName || 'Administrador', password: localPassword }
+        : { email: localEmail, password: localPassword };
+
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json()) as {
+        token?: string;
+        user?: UserProfile;
+        error?: string;
+      };
+      if (!res.ok || !data.token || !data.user) {
+        throw new Error(data.error || 'Falha na autenticação.');
+      }
+      setLocalToken(data.token);
+      setLocalUser(data.user);
+      setLocalPassword('');
+      setActiveTab('infrastructure');
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Falha na autenticação.');
+    } finally {
+      setLocalBusy(false);
     }
   };
 
@@ -510,20 +580,26 @@ export function AdminDashboardModal({
               <h2 className="text-lg font-display font-semibold text-[#1C1917]">
                 Painel Administrativo &amp; Gestores Municipais
               </h2>
-              {userProfile && (
+              {effectiveUser && (
                 <p className="text-xs text-[#57534E]">
-                  {userProfile.displayName} ({userProfile.email}) · Perfil:{' '}
-                  <strong className="uppercase">{userProfile.role}</strong>
+                  {effectiveUser.displayName} ({effectiveUser.email}) · Perfil:{' '}
+                  <strong className="uppercase">{effectiveUser.role}</strong>
                 </p>
               )}
             </div>
           </div>
 
           <div className="flex items-center gap-2">
-            {userProfile && (
+            {effectiveUser && (
               <button
                 type="button"
-                onClick={() => signOut(auth)}
+                onClick={() => {
+                  setLocalToken(null);
+                  setLocalUser(null);
+                  if (userProfile) {
+                    void signOut(auth);
+                  }
+                }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#DFD9CE] text-xs font-medium text-[#1C1917] hover:border-[#9A3412] cursor-pointer"
               >
                 <LogOut className="w-3.5 h-3.5" />
@@ -542,18 +618,26 @@ export function AdminDashboardModal({
         </div>
 
         {/* Auth Gate */}
-        {!userProfile ? (
-          <div className="flex-1 flex items-center justify-center p-8">
-            <div className="max-w-md w-full bg-white border border-[#CBE2DE] p-8 text-center">
-              <Shield className="w-8 h-8 text-[#0284C7] mx-auto mb-3" />
-              <h3 className="text-2xl font-display font-semibold text-[#10241D] mb-2">
-                Acesso Restrito à Coordenação &amp; Gestores
-              </h3>
-              <p className="text-sm text-[#436157] leading-relaxed mb-6">
-                Entre com sua conta Google institucional para gerenciar reportagens, cadernos de
-                palestras, obras no mapa, alertas públicos e demandas municipais em tempo real.
-              </p>
-              {authError && <p className="text-xs text-[#9A3412] mb-4">{authError}</p>}
+        {!effectiveUser ? (
+          <div className="flex-1 flex items-center justify-center p-6 sm:p-8 overflow-y-auto">
+            <div className="max-w-md w-full bg-white border border-[#CBE2DE] p-6 sm:p-8 space-y-5">
+              <div className="text-center">
+                <Shield className="w-8 h-8 text-[#0284C7] mx-auto mb-3" />
+                <h3 className="text-2xl font-display font-semibold text-[#10241D] mb-2">
+                  Acesso Restrito à Coordenação &amp; Gestores
+                </h3>
+                <p className="text-sm text-[#436157] leading-relaxed">
+                  Entre com sua conta Google institucional ou utilize sua senha protegida no
+                  PostgreSQL para gerenciar o portal.
+                </p>
+              </div>
+
+              {authError && (
+                <p className="text-xs text-[#9A3412] bg-[#FEF2F2] border border-[#FECACA] px-3 py-2 text-center">
+                  {authError}
+                </p>
+              )}
+
               <button
                 type="button"
                 onClick={handleGoogleLogin}
@@ -562,6 +646,62 @@ export function AdminDashboardModal({
                 <LogIn className="w-4 h-4" />
                 Entrar com Google
               </button>
+
+              <div className="relative flex items-center py-1">
+                <div className="flex-grow border-t border-[#CBE2DE]" />
+                <span className="shrink-0 mx-3 text-[11px] uppercase tracking-wider text-[#436157]">
+                  {localStatus && !localStatus.initialized
+                    ? 'Criar Senha Inicial (PostgreSQL)'
+                    : 'Ou entrar com E-mail e Senha'}
+                </span>
+                <div className="flex-grow border-t border-[#CBE2DE]" />
+              </div>
+
+              <form onSubmit={handleLocalAuthSubmit} className="space-y-3 text-left">
+                {localStatus && !localStatus.initialized && (
+                  <input
+                    type="text"
+                    required
+                    minLength={2}
+                    placeholder="Seu nome completo"
+                    value={localName}
+                    onChange={(e) => setLocalName(e.target.value)}
+                    className="w-full bg-[#F7FBF9] border border-[#CBE2DE] px-3 py-2 text-xs"
+                  />
+                )}
+                <input
+                  type="email"
+                  required
+                  placeholder="E-mail do gestor ou administrador"
+                  value={localEmail}
+                  onChange={(e) => setLocalEmail(e.target.value)}
+                  className="w-full bg-[#F7FBF9] border border-[#CBE2DE] px-3 py-2 text-xs"
+                />
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  placeholder={
+                    localStatus && !localStatus.initialized
+                      ? 'Defina a senha forte (mín. 8 caracteres)'
+                      : 'Sua senha'
+                  }
+                  value={localPassword}
+                  onChange={(e) => setLocalPassword(e.target.value)}
+                  className="w-full bg-[#F7FBF9] border border-[#CBE2DE] px-3 py-2 text-xs"
+                />
+                <button
+                  type="submit"
+                  disabled={localBusy}
+                  className="w-full px-4 py-2.5 bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {localBusy
+                    ? 'Validando...'
+                    : localStatus && !localStatus.initialized
+                    ? 'Definir Primeira Senha de Administrador'
+                    : 'Entrar com E-mail e Senha'}
+                </button>
+              </form>
             </div>
           </div>
         ) : !isStaff ? (
@@ -571,7 +711,7 @@ export function AdminDashboardModal({
                 Conta Autenticada como Cidadão
               </h3>
               <p className="text-sm text-[#436157] leading-relaxed mb-4">
-                Seu e-mail (<strong>{userProfile.email}</strong>) ainda não possui permissão de
+                Seu e-mail (<strong>{effectiveUser.email}</strong>) ainda não possui permissão de
                 Administrador ou Gestor Municipal. Solicite à coordenação do portal a liberação do
                 seu perfil na aba Equipe.
               </p>
@@ -661,6 +801,18 @@ export function AdminDashboardModal({
                   >
                     <Users className="w-4 h-4" />
                     Gestores &amp; Permissões
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('infrastructure')}
+                    className={`flex items-center gap-2.5 px-3 py-2.5 text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                      activeTab === 'infrastructure'
+                        ? 'bg-[#0284C7] text-white'
+                        : 'text-[#1C1917] hover:bg-[#F0F9FF]'
+                    }`}
+                  >
+                    <Server className="w-4 h-4" />
+                    Senhas, Subdomínios &amp; Deploy
                   </button>
                 </>
               )}
@@ -1138,7 +1290,7 @@ export function AdminDashboardModal({
                       <p className="text-xs text-[#57534E]">
                         {isAdmin
                           ? 'Visão consolidada de todos os municípios.'
-                          : `Escopo municipal: ${userProfile.municipality}`}
+                          : `Escopo municipal: ${effectiveUser.municipality}`}
                       </p>
                     </div>
 
@@ -2020,6 +2172,14 @@ export function AdminDashboardModal({
                     ))}
                   </div>
                 </div>
+              )}
+
+              {activeTab === 'infrastructure' && isAdmin && (
+                <AdminInfrastructureTab
+                  municipalities={municipalities}
+                  localToken={localToken}
+                  onFeedback={setFeedbackBanner}
+                />
               )}
             </div>
           </div>
