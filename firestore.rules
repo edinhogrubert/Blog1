@@ -1,0 +1,660 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Connection validation probe
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // =========================================================================
+    // Global Hardened Primitives
+    // =========================================================================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidProtocolId(id) {
+      return id is string && id.size() >= 10 && id.size() <= 32 && id.matches('^GAB-2026-[0-9]{4,6}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'edinho.grubert@gmail.com';
+    }
+
+    function hasUserDoc() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function userMunicipality() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.municipality;
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (isVerifiedUser() && hasUserDoc() && userRole() == 'admin');
+    }
+
+    function isGestor() {
+      return isVerifiedUser() && hasUserDoc() && userRole() == 'gestor';
+    }
+
+    function isStaff() {
+      return isAdmin() || isGestor();
+    }
+
+    // =========================================================================
+    // Entity Validation Blueprints
+    // =========================================================================
+    function isValidArticle(data) {
+      return data.keys().hasAll([
+          'title', 'subtitle', 'category', 'municipality', 'neighborhood',
+          'author', 'readTimeMinutes', 'featured', 'body', 'publishedAt', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'subtitle', 'category', 'municipality', 'neighborhood',
+          'author', 'readTimeMinutes', 'imageUrl', 'featured', 'body', 'publishedAt', 'createdAt'
+        ])
+        && data.title is string && data.title.size() >= 5 && data.title.size() <= 160
+        && data.subtitle is string && data.subtitle.size() >= 5 && data.subtitle.size() <= 280
+        && data.category in ['Infraestrutura', 'Saúde', 'Educação', 'Comunidade', 'Economia Local', 'Segurança', 'Meio Ambiente']
+        && data.municipality is string && data.municipality.size() >= 2 && data.municipality.size() <= 80
+        && data.neighborhood is string && data.neighborhood.size() >= 2 && data.neighborhood.size() <= 80
+        && data.author is string && data.author.size() >= 2 && data.author.size() <= 80
+        && data.readTimeMinutes is int && data.readTimeMinutes >= 1 && data.readTimeMinutes <= 60
+        && (!data.keys().hasAny(['imageUrl']) || (data.imageUrl is string && data.imageUrl.size() <= 500))
+        && data.featured is bool
+        && data.body is string && data.body.size() >= 20 && data.body.size() <= 12000
+        && data.publishedAt is string && data.publishedAt.size() >= 4 && data.publishedAt.size() <= 40
+        && data.createdAt is timestamp;
+    }
+
+    function isValidProposal(data) {
+      return data.keys().hasAll([
+          'code', 'title', 'axis', 'status', 'municipalityScope', 'summary', 'impactMetric', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'code', 'title', 'axis', 'status', 'municipalityScope', 'summary', 'impactMetric', 'createdAt'
+        ])
+        && data.code is string && data.code.size() >= 3 && data.code.size() <= 40
+        && data.title is string && data.title.size() >= 5 && data.title.size() <= 160
+        && data.axis in ['Infraestrutura e Mobilidade', 'Saúde Pública', 'Educação e Juventude', 'Desenvolvimento Regional', 'Transparência e Gestão']
+        && data.status in ['Em Tramitação', 'Aprovado', 'Em Execução', 'Entregue']
+        && data.municipalityScope is string && data.municipalityScope.size() >= 2 && data.municipalityScope.size() <= 100
+        && data.summary is string && data.summary.size() >= 10 && data.summary.size() <= 1200
+        && data.impactMetric is string && data.impactMetric.size() >= 3 && data.impactMetric.size() <= 120
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAmendment(data) {
+      return data.keys().hasAll([
+          'number', 'title', 'municipality', 'area', 'year', 'allocatedValue', 'paidValue', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'number', 'title', 'municipality', 'area', 'year', 'allocatedValue', 'paidValue', 'status', 'federalSourceCode', 'createdAt'
+        ])
+        && data.number is string && data.number.size() >= 4 && data.number.size() <= 40
+        && data.title is string && data.title.size() >= 5 && data.title.size() <= 160
+        && data.municipality is string && data.municipality.size() >= 2 && data.municipality.size() <= 80
+        && data.area in ['Saúde', 'Educação', 'Infraestrutura', 'Assistência Social', 'Segurança', 'Cultura e Esporte']
+        && data.year is int && data.year >= 2018 && data.year <= 2030
+        && data.allocatedValue is number && data.allocatedValue >= 0
+        && data.paidValue is number && data.paidValue >= 0
+        && data.status in ['Empenhada', 'Em Execução', 'Liquidada', 'Paga']
+        && (!data.keys().hasAny(['federalSourceCode']) || (data.federalSourceCode is string && data.federalSourceCode.size() <= 80))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPublicWork(data) {
+      return data.keys().hasAll([
+          'title', 'municipality', 'neighborhood', 'interventionType', 'status',
+          'progressPercent', 'budget', 'description', 'lat', 'lng', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'municipality', 'neighborhood', 'interventionType', 'status',
+          'progressPercent', 'budget', 'amendmentRef', 'contractor', 'expectedCompletion',
+          'description', 'lat', 'lng', 'createdAt'
+        ])
+        && data.title is string && data.title.size() >= 5 && data.title.size() <= 160
+        && data.municipality is string && data.municipality.size() >= 2 && data.municipality.size() <= 80
+        && data.neighborhood is string && data.neighborhood.size() >= 2 && data.neighborhood.size() <= 80
+        && data.interventionType in ['Pavimentação', 'Saúde', 'Educação', 'Saneamento', 'Mobilidade', 'Iluminação']
+        && data.status in ['Em Execução', 'Licitação', 'Concluída', 'Planejada']
+        && data.progressPercent is int && data.progressPercent >= 0 && data.progressPercent <= 100
+        && data.budget is number && data.budget >= 0
+        && (!data.keys().hasAny(['amendmentRef']) || (data.amendmentRef is string && data.amendmentRef.size() <= 60))
+        && (!data.keys().hasAny(['contractor']) || (data.contractor is string && data.contractor.size() <= 120))
+        && (!data.keys().hasAny(['expectedCompletion']) || (data.expectedCompletion is string && data.expectedCompletion.size() <= 40))
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 1000
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPublicDocument(data) {
+      return data.keys().hasAll(['code', 'title', 'category', 'year', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['code', 'title', 'category', 'year', 'summary', 'fileUrl', 'createdAt'])
+        && data.code is string && data.code.size() >= 3 && data.code.size() <= 40
+        && data.title is string && data.title.size() >= 5 && data.title.size() <= 160
+        && data.category in ['Prestação de Contas', 'Declaração Pública', 'Ofício e Requerimento', 'Relatório de Mandato', 'Emenda Orçamentária']
+        && data.year is int && data.year >= 2018 && data.year <= 2030
+        && data.summary is string && data.summary.size() >= 10 && data.summary.size() <= 1200
+        && (!data.keys().hasAny(['fileUrl']) || (data.fileUrl is string && data.fileUrl.size() <= 500))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMediaItem(data) {
+      return data.keys().hasAll(['kind', 'title', 'municipality', 'dateLabel', 'caption', 'mediaUrl', 'createdAt'])
+        && data.keys().hasOnly([
+          'kind', 'title', 'municipality', 'neighborhood', 'dateLabel', 'caption',
+          'speakerName', 'speakerRole', 'quote', 'mediaUrl', 'duration', 'createdAt'
+        ])
+        && data.kind in ['photo', 'video']
+        && data.title is string && data.title.size() >= 4 && data.title.size() <= 140
+        && data.municipality is string && data.municipality.size() >= 2 && data.municipality.size() <= 80
+        && (!data.keys().hasAny(['neighborhood']) || (data.neighborhood is string && data.neighborhood.size() <= 80))
+        && data.dateLabel is string && data.dateLabel.size() >= 3 && data.dateLabel.size() <= 40
+        && data.caption is string && data.caption.size() >= 5 && data.caption.size() <= 500
+        && (!data.keys().hasAny(['speakerName']) || (data.speakerName is string && data.speakerName.size() <= 80))
+        && (!data.keys().hasAny(['speakerRole']) || (data.speakerRole is string && data.speakerRole.size() <= 100))
+        && (!data.keys().hasAny(['quote']) || (data.quote is string && data.quote.size() <= 600))
+        && data.mediaUrl is string && data.mediaUrl.size() >= 1 && data.mediaUrl.size() <= 500
+        && (!data.keys().hasAny(['duration']) || (data.duration is string && data.duration.size() <= 20))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMunicipality(data) {
+      return data.keys().hasAll(['name', 'state', 'ibgeCode', 'lat', 'lng'])
+        && data.keys().hasOnly(['name', 'state', 'ibgeCode', 'lat', 'lng', 'populationLabel'])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.state is string && data.state.size() >= 2 && data.state.size() <= 4
+        && data.ibgeCode is string && data.ibgeCode.size() >= 5 && data.ibgeCode.size() <= 12
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && (!data.keys().hasAny(['populationLabel']) || (data.populationLabel is string && data.populationLabel.size() <= 40));
+    }
+
+    function isValidServiceAlert(data) {
+      return data.keys().hasAll(['title', 'municipality', 'severity', 'category', 'message', 'active', 'createdAt'])
+        && data.keys().hasOnly(['title', 'municipality', 'severity', 'category', 'message', 'active', 'createdAt'])
+        && data.title is string && data.title.size() >= 5 && data.title.size() <= 140
+        && data.municipality is string && data.municipality.size() >= 2 && data.municipality.size() <= 80
+        && data.severity in ['Informativo', 'Atenção', 'Urgente']
+        && data.category in ['Defesa Civil e Chuvas', 'Trânsito e Obras', 'Saúde Pública', 'Audiência Pública']
+        && data.message is string && data.message.size() >= 10 && data.message.size() <= 500
+        && data.active is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidComment(data) {
+      return data.keys().hasAll(['targetId', 'targetType', 'authorName', 'municipality', 'content', 'createdAt'])
+        && data.keys().hasOnly(['targetId', 'targetType', 'authorName', 'municipality', 'content', 'createdAt'])
+        && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
+        && data.targetType in ['article', 'proposal']
+        && data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 80
+        && data.municipality is string && data.municipality.size() >= 2 && data.municipality.size() <= 80
+        && data.content is string && data.content.size() >= 5 && data.content.size() <= 800
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSatisfactionRating(data) {
+      return data.keys().hasAll(['area', 'municipality', 'score', 'createdAt'])
+        && data.keys().hasOnly(['area', 'municipality', 'score', 'feedback', 'createdAt'])
+        && data.area in ['Saúde', 'Infraestrutura', 'Educação', 'Transparência', 'Atendimento do Gabinete']
+        && data.municipality is string && data.municipality.size() >= 2 && data.municipality.size() <= 80
+        && data.score is int && data.score >= 1 && data.score <= 5
+        && (!data.keys().hasAny(['feedback']) || (data.feedback is string && data.feedback.size() <= 400))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCitizenRequest(data) {
+      return data.keys().hasAll([
+          'protocolCode', 'citizenName', 'citizenContact', 'municipality', 'neighborhood',
+          'category', 'urgency', 'description', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'protocolCode', 'citizenName', 'citizenContact', 'municipality', 'neighborhood',
+          'category', 'urgency', 'description', 'status', 'assignedDepartment', 'managerNotes',
+          'createdAt', 'updatedAt'
+        ])
+        && data.protocolCode is string && data.protocolCode.matches('^GAB-2026-[0-9]{4,6}$')
+        && data.citizenName is string && data.citizenName.size() >= 2 && data.citizenName.size() <= 100
+        && data.citizenContact is string && data.citizenContact.size() >= 5 && data.citizenContact.size() <= 120
+        && data.municipality is string && data.municipality.size() >= 2 && data.municipality.size() <= 80
+        && data.neighborhood is string && data.neighborhood.size() >= 2 && data.neighborhood.size() <= 80
+        && data.category in ['Pavimentação e Vias', 'Saúde e UBS', 'Iluminação Pública', 'Saneamento e Drenagem', 'Educação e Escolas', 'Segurança e Mobilidade']
+        && data.urgency in ['Normal', 'Prioritária', 'Urgente']
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 1500
+        && data.status in ['recebido', 'em_analise', 'encaminhado', 'em_execucao', 'concluido']
+        && (!data.keys().hasAny(['assignedDepartment']) || (data.assignedDepartment is string && data.assignedDepartment.size() <= 100))
+        && (!data.keys().hasAny(['managerNotes']) || (data.managerNotes is string && data.managerNotes.size() <= 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRequestTracker(data) {
+      return data.keys().hasAll([
+          'protocolCode', 'municipality', 'neighborhood', 'category', 'urgency', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'protocolCode', 'municipality', 'neighborhood', 'category', 'urgency', 'status',
+          'assignedDepartment', 'managerNotes', 'createdAt', 'updatedAt'
+        ])
+        && data.protocolCode is string && data.protocolCode.matches('^GAB-2026-[0-9]{4,6}$')
+        && data.municipality is string && data.municipality.size() >= 2 && data.municipality.size() <= 80
+        && data.neighborhood is string && data.neighborhood.size() >= 2 && data.neighborhood.size() <= 80
+        && data.category in ['Pavimentação e Vias', 'Saúde e UBS', 'Iluminação Pública', 'Saneamento e Drenagem', 'Educação e Escolas', 'Segurança e Mobilidade']
+        && data.urgency in ['Normal', 'Prioritária', 'Urgente']
+        && data.status in ['recebido', 'em_analise', 'encaminhado', 'em_execucao', 'concluido']
+        && (!data.keys().hasAny(['assignedDepartment']) || (data.assignedDepartment is string && data.assignedDepartment.size() <= 100))
+        && (!data.keys().hasAny(['managerNotes']) || (data.managerNotes is string && data.managerNotes.size() <= 1000))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNewsletterSubscriber(data) {
+      return data.keys().hasAll(['name', 'email', 'municipality', 'active', 'createdAt'])
+        && data.keys().hasOnly(['name', 'email', 'municipality', 'active', 'createdAt'])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 80
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 120
+        && data.municipality is string && data.municipality.size() >= 2 && data.municipality.size() <= 80
+        && data.active is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNewsletterEdition(data) {
+      return data.keys().hasAll(['editionNumber', 'subject', 'highlights', 'recipientCount', 'sentByEmail', 'createdAt'])
+        && data.keys().hasOnly(['editionNumber', 'subject', 'highlights', 'recipientCount', 'sentByEmail', 'createdAt'])
+        && data.editionNumber is int && data.editionNumber >= 1
+        && data.subject is string && data.subject.size() >= 5 && data.subject.size() <= 160
+        && data.highlights is string && data.highlights.size() >= 10 && data.highlights.size() <= 2000
+        && data.recipientCount is int && data.recipientCount >= 0
+        && data.sentByEmail is string && data.sentByEmail.size() >= 5 && data.sentByEmail.size() <= 120
+        && data.createdAt is timestamp;
+    }
+
+    function isValidContactMessage(data) {
+      return data.keys().hasAll(['senderName', 'senderEmail', 'municipality', 'subject', 'message', 'status', 'createdAt'])
+        && data.keys().hasOnly(['senderName', 'senderEmail', 'municipality', 'subject', 'message', 'status', 'createdAt'])
+        && data.senderName is string && data.senderName.size() >= 2 && data.senderName.size() <= 100
+        && data.senderEmail is string && data.senderEmail.size() >= 5 && data.senderEmail.size() <= 120
+        && data.municipality is string && data.municipality.size() >= 2 && data.municipality.size() <= 80
+        && data.subject is string && data.subject.size() >= 3 && data.subject.size() <= 140
+        && data.message is string && data.message.size() >= 10 && data.message.size() <= 1500
+        && data.status in ['novo', 'respondido']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidEngagementEvent(data) {
+      return data.keys().hasAll(['eventType', 'targetId', 'createdAt'])
+        && data.keys().hasOnly(['eventType', 'targetId', 'channel', 'municipality', 'createdAt'])
+        && data.eventType in ['article_view', 'social_share', 'document_view', 'search_query']
+        && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
+        && (!data.keys().hasAny(['channel']) || (data.channel is string && data.channel.size() <= 40))
+        && (!data.keys().hasAny(['municipality']) || (data.municipality is string && data.municipality.size() <= 80))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'municipality', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid.size() >= 5 && data.uid.size() <= 128
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 120
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.role in ['admin', 'gestor', 'cidadao']
+        && (!data.keys().hasAny(['municipality']) || (data.municipality is string && data.municipality.size() <= 80))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSiteAppearance(data) {
+      return data.keys().hasAll([
+          'heroOverlayOpacity', 'heroSideOverlayOpacity', 'heroImageOpacity',
+          'heroBadgeOpacity', 'headerOpacity', 'mediaOverlayOpacity', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'heroOverlayOpacity', 'heroSideOverlayOpacity', 'heroImageOpacity',
+          'heroBadgeOpacity', 'headerOpacity', 'mediaOverlayOpacity', 'updatedAt'
+        ])
+        && data.heroOverlayOpacity is int && data.heroOverlayOpacity >= 0 && data.heroOverlayOpacity <= 100
+        && data.heroSideOverlayOpacity is int && data.heroSideOverlayOpacity >= 0 && data.heroSideOverlayOpacity <= 100
+        && data.heroImageOpacity is int && data.heroImageOpacity >= 20 && data.heroImageOpacity <= 100
+        && data.heroBadgeOpacity is int && data.heroBadgeOpacity >= 0 && data.heroBadgeOpacity <= 100
+        && data.headerOpacity is int && data.headerOpacity >= 50 && data.headerOpacity <= 100
+        && data.mediaOverlayOpacity is int && data.mediaOverlayOpacity >= 0 && data.mediaOverlayOpacity <= 100
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVisualBuilder(data) {
+      return data.keys().hasAll(['configJson', 'version', 'updatedAt'])
+        && data.keys().hasOnly(['configJson', 'version', 'updatedAt'])
+        && data.configJson is string && data.configJson.size() >= 2 && data.configJson.size() <= 250000
+        && data.version is int && data.version >= 1 && data.version <= 100000
+        && data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // Public Civic Content Collections (Public Read, Admin Write)
+    // =========================================================================
+    match /articles/{articleId} {
+      allow get: if isValidId(articleId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(articleId) && isValidArticle(incoming()) && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(articleId) && isValidArticle(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'subtitle', 'category', 'municipality', 'neighborhood',
+          'author', 'readTimeMinutes', 'imageUrl', 'featured', 'body', 'publishedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(articleId);
+    }
+
+    match /proposals/{proposalId} {
+      allow get: if isValidId(proposalId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(proposalId) && isValidProposal(incoming()) && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(proposalId) && isValidProposal(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'code', 'title', 'axis', 'status', 'municipalityScope', 'summary', 'impactMetric'
+        ]);
+      allow delete: if isAdmin() && isValidId(proposalId);
+    }
+
+    match /amendments/{amendmentId} {
+      allow get: if isValidId(amendmentId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(amendmentId) && isValidAmendment(incoming()) && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(amendmentId) && isValidAmendment(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'number', 'title', 'municipality', 'area', 'year', 'allocatedValue', 'paidValue', 'status', 'federalSourceCode'
+        ]);
+      allow delete: if isAdmin() && isValidId(amendmentId);
+    }
+
+    match /publicWorks/{workId} {
+      allow get: if isValidId(workId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(workId) && isValidPublicWork(incoming()) && incoming().createdAt == request.time;
+      allow update: if isStaff() && isValidId(workId) && isValidPublicWork(incoming())
+        && incoming().createdAt == existing().createdAt
+        && (
+          isAdmin()
+          || (
+            isGestor()
+            && existing().municipality == userMunicipality()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'progressPercent', 'description'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(workId);
+    }
+
+    match /publicDocuments/{docId} {
+      allow get: if isValidId(docId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(docId) && isValidPublicDocument(incoming()) && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(docId) && isValidPublicDocument(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'code', 'title', 'category', 'year', 'summary', 'fileUrl'
+        ]);
+      allow delete: if isAdmin() && isValidId(docId);
+    }
+
+    match /mediaItems/{mediaId} {
+      allow get: if isValidId(mediaId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(mediaId) && isValidMediaItem(incoming()) && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(mediaId) && isValidMediaItem(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'kind', 'title', 'municipality', 'neighborhood', 'dateLabel', 'caption',
+          'speakerName', 'speakerRole', 'quote', 'mediaUrl', 'duration'
+        ]);
+      allow delete: if isAdmin() && isValidId(mediaId);
+    }
+
+    match /municipalities/{municipalityId} {
+      allow get: if isValidId(municipalityId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(municipalityId) && isValidMunicipality(incoming());
+      allow update: if isAdmin() && isValidId(municipalityId) && isValidMunicipality(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'state', 'ibgeCode', 'lat', 'lng', 'populationLabel']);
+      allow delete: if isAdmin() && isValidId(municipalityId);
+    }
+
+    match /serviceAlerts/{alertId} {
+      allow get: if isValidId(alertId);
+      allow list: if true;
+      allow create: if isStaff() && isValidId(alertId) && isValidServiceAlert(incoming()) && incoming().createdAt == request.time
+        && (isAdmin() || (isGestor() && incoming().municipality == userMunicipality()));
+      allow update: if isStaff() && isValidId(alertId) && isValidServiceAlert(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'severity', 'category', 'message', 'active'])
+        && (isAdmin() || (isGestor() && existing().municipality == userMunicipality()));
+      allow delete: if isAdmin() && isValidId(alertId);
+    }
+
+    // =========================================================================
+    // Citizen Engagement (Public Submission Without Login + Staff Moderation)
+    // =========================================================================
+    match /comments/{commentId} {
+      allow get: if isValidId(commentId);
+      allow list: if true;
+      allow create: if isValidId(commentId) && isValidComment(incoming()) && incoming().createdAt == request.time;
+      allow delete: if isAdmin() && isValidId(commentId);
+    }
+
+    match /satisfactionRatings/{ratingId} {
+      allow get: if isValidId(ratingId);
+      allow list: if true;
+      allow create: if isValidId(ratingId) && isValidSatisfactionRating(incoming()) && incoming().createdAt == request.time;
+      allow delete: if isAdmin() && isValidId(ratingId);
+    }
+
+    // =========================================================================
+    // Citizen Requests (Split Collection PII Isolation + Atomic Dual-Write)
+    // =========================================================================
+    match /citizenRequests/{protocolCode} {
+      allow get: if isStaff() && isValidProtocolId(protocolCode)
+        && (isAdmin() || (isGestor() && existing().municipality == userMunicipality()));
+      allow list: if isAdmin() || (isGestor() && resource.data.municipality == userMunicipality());
+      allow create: if isValidProtocolId(protocolCode)
+        && isValidCitizenRequest(incoming())
+        && incoming().protocolCode == protocolCode
+        && (incoming().status == 'recebido' || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/requestTrackers/$(protocolCode));
+      allow update: if isStaff()
+        && isValidProtocolId(protocolCode)
+        && isValidCitizenRequest(incoming())
+        && incoming().protocolCode == existing().protocolCode
+        && incoming().citizenName == existing().citizenName
+        && incoming().citizenContact == existing().citizenContact
+        && incoming().municipality == existing().municipality
+        && incoming().neighborhood == existing().neighborhood
+        && incoming().category == existing().category
+        && incoming().urgency == existing().urgency
+        && incoming().description == existing().description
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'assignedDepartment', 'managerNotes', 'updatedAt'])
+        && (isAdmin() || (isGestor() && existing().municipality == userMunicipality()))
+        && getAfter(/databases/$(database)/documents/requestTrackers/$(protocolCode)).data.status == incoming().status;
+      allow delete: if isAdmin() && isValidProtocolId(protocolCode);
+    }
+
+    match /requestTrackers/{protocolCode} {
+      allow get: if isValidProtocolId(protocolCode);
+      allow list: if isAdmin() || (isGestor() && resource.data.municipality == userMunicipality());
+      allow create: if isValidProtocolId(protocolCode)
+        && isValidRequestTracker(incoming())
+        && incoming().protocolCode == protocolCode
+        && (incoming().status == 'recebido' || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/citizenRequests/$(protocolCode));
+      allow update: if isStaff()
+        && isValidProtocolId(protocolCode)
+        && isValidRequestTracker(incoming())
+        && incoming().protocolCode == existing().protocolCode
+        && incoming().municipality == existing().municipality
+        && incoming().neighborhood == existing().neighborhood
+        && incoming().category == existing().category
+        && incoming().urgency == existing().urgency
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'assignedDepartment', 'managerNotes', 'updatedAt'])
+        && (isAdmin() || (isGestor() && existing().municipality == userMunicipality()))
+        && getAfter(/databases/$(database)/documents/citizenRequests/$(protocolCode)).data.status == incoming().status;
+      allow delete: if isAdmin() && isValidProtocolId(protocolCode);
+    }
+
+    // =========================================================================
+    // PII-Restricted Lead & Contact Collections
+    // =========================================================================
+    match /newsletterSubscribers/{subscriberId} {
+      allow get: if isAdmin() && isValidId(subscriberId);
+      allow list: if isAdmin();
+      allow create: if isValidId(subscriberId)
+        && isValidNewsletterSubscriber(incoming())
+        && incoming().active == true
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(subscriberId) && isValidNewsletterSubscriber(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['active', 'municipality', 'name']);
+      allow delete: if isAdmin() && isValidId(subscriberId);
+    }
+
+    match /newsletterEditions/{editionId} {
+      allow get: if isValidId(editionId);
+      allow list: if true;
+      allow create: if isAdmin() && isValidId(editionId) && isValidNewsletterEdition(incoming()) && incoming().createdAt == request.time;
+      allow delete: if isAdmin() && isValidId(editionId);
+    }
+
+    match /contactMessages/{messageId} {
+      allow get: if isAdmin() && isValidId(messageId);
+      allow list: if isAdmin();
+      allow create: if isValidId(messageId)
+        && isValidContactMessage(incoming())
+        && incoming().status == 'novo'
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(messageId) && isValidContactMessage(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if isAdmin() && isValidId(messageId);
+    }
+
+    // =========================================================================
+    // Real-Time Engagement Events (Public Create, Staff Read)
+    // =========================================================================
+    match /engagementEvents/{eventId} {
+      allow get: if isStaff() && isValidId(eventId);
+      allow list: if isStaff();
+      allow create: if isValidId(eventId) && isValidEngagementEvent(incoming()) && incoming().createdAt == request.time;
+      allow delete: if isAdmin() && isValidId(eventId);
+    }
+
+    // =========================================================================
+    // RBAC User Profiles (Strict Non-Escalation)
+    // =========================================================================
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isAdmin() || (isVerifiedUser() && request.auth.uid == userId));
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isVerifiedUser()
+        && isValidUserProfile(incoming())
+        && incoming().uid == userId
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (request.auth.uid == userId && (incoming().role == 'cidadao' || isBootstrapAdmin()))
+          || isAdmin()
+        );
+      allow update: if isValidId(userId)
+        && isVerifiedUser()
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            request.auth.uid == userId
+            && incoming().role == existing().role
+            && (!incoming().keys().hasAny(['municipality']) || incoming().municipality == existing().municipality)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // =========================================================================
+    // Public Visual Appearance & Transparency Settings (Public Read, Admin Write)
+    // =========================================================================
+    match /siteSettings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow list: if isAdmin();
+      allow create: if (
+          isAdmin()
+          && settingId == 'appearance'
+          && isValidSiteAppearance(incoming())
+          && incoming().updatedAt == request.time
+        ) || (
+          isStaff()
+          && settingId == 'visualBuilder'
+          && isValidVisualBuilder(incoming())
+          && incoming().updatedAt == request.time
+        );
+      allow update: if (
+          isAdmin()
+          && settingId == 'appearance'
+          && isValidSiteAppearance(incoming())
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'heroOverlayOpacity', 'heroSideOverlayOpacity', 'heroImageOpacity',
+            'heroBadgeOpacity', 'headerOpacity', 'mediaOverlayOpacity', 'updatedAt'
+          ])
+        ) || (
+          isStaff()
+          && settingId == 'visualBuilder'
+          && isValidVisualBuilder(incoming())
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'configJson', 'version', 'updatedAt'
+          ])
+        );
+      allow delete: if isAdmin() && isValidId(settingId);
+    }
+  }
+}

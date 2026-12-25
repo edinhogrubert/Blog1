@@ -1,0 +1,6 @@
+{
+  "name": "Senador Eduardo Mendes — Jornal Cívico & Portal do Mandato",
+  "description": "Portal parlamentar institucional e jornal comunitário regional com mapa interativo de obras, previsão do tempo, transparência federal, alertas públicos e protocolo cidadão em tempo real.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
