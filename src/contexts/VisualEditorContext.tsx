@@ -4,12 +4,15 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
+import { auth } from '../lib/firebase';
 import {
   createCustomSectionTemplate,
   DEFAULT_VISUAL_BUILDER_CONFIG,
+  normalizeVisualBuilderConfig,
   sanitizeAlias,
 } from '../lib/visualBuilder';
 import { saveVisualBuilder } from '../services/portalService';
@@ -32,6 +35,7 @@ export interface ImagePickerRequest {
 interface VisualEditorContextValue {
   isEditMode: boolean;
   canEdit: boolean;
+  localToken: string | null;
   showAliases: boolean;
   setShowAliases: (v: boolean) => void;
   activePage: PortalPage;
@@ -87,16 +91,22 @@ interface VisualEditorProviderProps {
   children: ReactNode;
   savedConfig: VisualBuilderConfig;
   canEdit: boolean;
+  localToken: string | null;
   activePage: PortalPage;
+  autoEnterNonce?: number;
   onRequestAuth: () => void;
+  onSavedConfig?: (config: VisualBuilderConfig) => void;
 }
 
 export function VisualEditorProvider({
   children,
   savedConfig,
   canEdit,
+  localToken,
   activePage,
+  autoEnterNonce = 0,
   onRequestAuth,
+  onSavedConfig,
 }: VisualEditorProviderProps) {
   const [isEditMode, setIsEditMode] = useState(false);
   const [showAliases, setShowAliases] = useState(true);
@@ -111,8 +121,9 @@ export function VisualEditorProvider({
     insertAfterIndex?: number;
   } | null>(null);
   const [aliasDrawerOpen, setAliasDrawerOpen] = useState(false);
+  const lastHandledNonceRef = useRef(0);
 
-  // Sync remote Firestore changes into draft when no local edits are pending
+  // Sync remote Firestore / PostgreSQL changes into draft when no local edits are pending
   useEffect(() => {
     if (!hasUnsavedChanges) {
       setDraftConfig(savedConfig);
@@ -126,6 +137,17 @@ export function VisualEditorProvider({
       setHasUnsavedChanges(false);
     }
   }, [canEdit, isEditMode]);
+
+  // Auto-enter Visual Edit Mode when triggered right after authentication or from Painel Gestor
+  useEffect(() => {
+    if (autoEnterNonce > 0 && autoEnterNonce !== lastHandledNonceRef.current && canEdit) {
+      lastHandledNonceRef.current = autoEnterNonce;
+      setDraftConfig(savedConfig);
+      setHasUnsavedChanges(false);
+      setIsEditMode(true);
+      setToastMessage('Modo Gestor ativado! Clique sobre imagens, textos ou setas para editar.');
+    }
+  }, [autoEnterNonce, canEdit, savedConfig]);
 
   const notify = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -370,7 +392,48 @@ export function VisualEditorProvider({
   const saveChanges = useCallback(async () => {
     setSaving(true);
     try {
-      await saveVisualBuilder(draftConfig);
+      const normalized = normalizeVisualBuilderConfig(draftConfig);
+      const currentUser = auth.currentUser;
+      let saved = false;
+
+      if (currentUser) {
+        await saveVisualBuilder(normalized);
+        saved = true;
+        try {
+          const idToken = await currentUser.getIdToken();
+          await fetch('/api/site-settings/visual-builder', {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${idToken}`,
+            },
+            body: JSON.stringify({ config: normalized }),
+          });
+        } catch {
+          // Firestore persistence already succeeded
+        }
+      } else if (localToken) {
+        const res = await fetch('/api/site-settings/visual-builder', {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${localToken}`,
+          },
+          body: JSON.stringify({ config: normalized }),
+        });
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) {
+          throw new Error(data.error || 'Erro ao salvar alterações visuais no servidor.');
+        }
+        saved = true;
+      }
+
+      if (!saved) {
+        throw new Error('Faça login como gestor ou administrador para salvar as alterações.');
+      }
+
+      onSavedConfig?.(normalized);
+      setDraftConfig(normalized);
       setHasUnsavedChanges(false);
       notify('Alterações visuais salvas e publicadas para todos os visitantes!');
     } catch (err) {
@@ -378,7 +441,7 @@ export function VisualEditorProvider({
     } finally {
       setSaving(false);
     }
-  }, [draftConfig, notify]);
+  }, [draftConfig, localToken, notify, onSavedConfig]);
 
   const discardChanges = useCallback(() => {
     setDraftConfig(savedConfig);
@@ -407,6 +470,7 @@ export function VisualEditorProvider({
     () => ({
       isEditMode,
       canEdit,
+      localToken,
       showAliases,
       setShowAliases,
       activePage,
@@ -450,6 +514,7 @@ export function VisualEditorProvider({
     [
       isEditMode,
       canEdit,
+      localToken,
       showAliases,
       activePage,
       activeConfig,

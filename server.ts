@@ -12,6 +12,7 @@ import {
   ensureDefaultSubdomains,
   findCredentialByEmail,
   findSubdomainBySlug,
+  getPortalSetting,
   listRecentAuditLogs,
   listSafeCredentials,
   listSubdomains,
@@ -19,6 +20,7 @@ import {
   recordAuditLog,
   toggleSubdomainActive,
   upsertLocalCredential,
+  upsertPortalSetting,
   upsertSubdomain,
   verifyPassword,
 } from './src/db/repository.ts';
@@ -585,6 +587,77 @@ async function startServer() {
       res.status(500).json({ error: 'Não foi possível carregar o histórico.' });
     }
   });
+
+  // ============================================================================
+  // PORTAL VISUAL BUILDER & APPEARANCE PERSISTENCE (PostgreSQL-backed)
+  // ============================================================================
+  app.get('/api/site-settings', async (_req, res) => {
+    try {
+      const [visualBuilder, appearance] = await Promise.all([
+        getPortalSetting<Record<string, unknown>>('visual_builder'),
+        getPortalSetting<Record<string, unknown>>('site_appearance'),
+      ]);
+      res.json({ visualBuilder, appearance });
+    } catch (error) {
+      console.error('Failed to load site settings:', error);
+      res.json({ visualBuilder: null, appearance: null });
+    }
+  });
+
+  app.put(
+    '/api/site-settings/visual-builder',
+    express.json({ limit: '2mb' }),
+    requireAuth,
+    requireStaff,
+    async (req: AuthRequest, res) => {
+      try {
+        const config = req.body?.config;
+        if (!config || typeof config !== 'object' || !config.pages) {
+          res.status(400).json({ error: 'Configuração visual inválida.' });
+          return;
+        }
+        await upsertPortalSetting('visual_builder', config, req.actor!.email);
+        await recordAuditLog({
+          actorEmail: req.actor!.email,
+          actorRole: req.actor!.role,
+          action: 'save_visual_builder',
+          target: 'visual_builder',
+          details: 'Layout visual e componentes atualizados.',
+        });
+        res.json({ ok: true });
+      } catch (error) {
+        console.error('Failed to save visual builder config:', error);
+        res.status(500).json({ error: 'Não foi possível salvar o layout visual.' });
+      }
+    }
+  );
+
+  app.put(
+    '/api/site-settings/appearance',
+    requireAuth,
+    requireStaff,
+    async (req: AuthRequest, res) => {
+      try {
+        const appearance = req.body?.appearance;
+        if (!appearance || typeof appearance !== 'object') {
+          res.status(400).json({ error: 'Configuração de aparência inválida.' });
+          return;
+        }
+        await upsertPortalSetting('site_appearance', appearance, req.actor!.email);
+        await recordAuditLog({
+          actorEmail: req.actor!.email,
+          actorRole: req.actor!.role,
+          action: 'save_site_appearance',
+          target: 'site_appearance',
+          details: 'Transparências e aparência atualizadas.',
+        });
+        res.json({ ok: true });
+      } catch (error) {
+        console.error('Failed to save appearance settings:', error);
+        res.status(500).json({ error: 'Não foi possível salvar a aparência.' });
+      }
+    }
+  );
 
   // ============================================================================
   // AUTHENTICATED IMAGE UPLOAD FOR VISUAL PAGE BUILDER (Firebase Admin or Local Staff)

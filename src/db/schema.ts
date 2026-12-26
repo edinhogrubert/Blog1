@@ -55,6 +55,13 @@ export const securityAuditLogs = pgTable('security_audit_logs', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+export const portalSettings = pgTable('portal_settings', {
+  key: text('key').primaryKey(), // 'visual_builder' | 'site_appearance'
+  valueJson: text('value_json').notNull(),
+  updatedBy: text('updated_by').notNull().default(''),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
 export const usersRelations = relations(users, ({ many }) => ({
   createdCredentials: many(localCredentials),
   createdSubdomains: many(portalSubdomains),

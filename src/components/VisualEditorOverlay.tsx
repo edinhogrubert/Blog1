@@ -38,6 +38,7 @@ const PAGE_LABELS: Record<PortalPage, string> = {
 export function VisualEditorOverlay() {
   const {
     isEditMode,
+    localToken,
     showAliases,
     setShowAliases,
     activePage,
@@ -92,17 +93,19 @@ export function VisualEditorOverlay() {
         reader.readAsDataURL(file);
       });
 
-      const currentUser = auth.currentUser;
-      if (!currentUser) {
-        throw new Error('Faça login com Google para enviar arquivos.');
+      let bearerToken = localToken;
+      if (!bearerToken && auth.currentUser) {
+        bearerToken = await auth.currentUser.getIdToken();
       }
-      const idToken = await currentUser.getIdToken();
+      if (!bearerToken) {
+        throw new Error('Faça login como gestor ou administrador para enviar arquivos.');
+      }
 
       const res = await fetch('/api/media/upload', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
+          Authorization: `Bearer ${bearerToken}`,
         },
         body: JSON.stringify({ dataUrl, filename: file.name }),
       });

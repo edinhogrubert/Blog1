@@ -51,13 +51,14 @@ import {
   SENATOR_PORTRAIT_URL,
 } from './data/seedData';
 import {
+  clampAppearanceSettings,
   DEFAULT_APPEARANCE_SETTINGS,
   getHeaderBgClass,
   getHeroBadgeBgClass,
   getOpacityClass,
 } from './lib/appearance';
 import { auth, BOOTSTRAP_ADMIN_EMAIL, testConnection } from './lib/firebase';
-import { DEFAULT_VISUAL_BUILDER_CONFIG } from './lib/visualBuilder';
+import { DEFAULT_VISUAL_BUILDER_CONFIG, normalizeVisualBuilderConfig } from './lib/visualBuilder';
 import {
   seedInitialDatabaseIfEmpty,
   submitComment,
@@ -146,13 +147,15 @@ export default function App() {
   const [adminOpen, setAdminOpen] = useState(false);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
-  const [savedAppearance, setSavedAppearance] = useState<SiteAppearanceSettings>(
-    DEFAULT_APPEARANCE_SETTINGS
-  );
+  const [localToken, setLocalToken] = useState<string | null>(null);
+  const [localUser, setLocalUser] = useState<UserProfile | null>(null);
+  const [pendingVisualEdit, setPendingVisualEdit] = useState(false);
+  const [autoEnterEditNonce, setAutoEnterEditNonce] = useState(0);
+  const [pgAppearance, setPgAppearance] = useState<SiteAppearanceSettings | null>(null);
+  const [fsAppearance, setFsAppearance] = useState<SiteAppearanceSettings | null>(null);
   const [previewAppearance, setPreviewAppearance] = useState<SiteAppearanceSettings | null>(null);
-  const [savedVisualConfig, setSavedVisualConfig] = useState<VisualBuilderConfig>(
-    DEFAULT_VISUAL_BUILDER_CONFIG
-  );
+  const [pgVisualConfig, setPgVisualConfig] = useState<VisualBuilderConfig | null>(null);
+  const [fsVisualConfig, setFsVisualConfig] = useState<VisualBuilderConfig | null>(null);
   const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
 
   // Proposal comment form state
@@ -216,6 +219,23 @@ export default function App() {
       });
   }, []);
 
+  // Hydrate persisted visual builder & appearance from PostgreSQL (self-hosted VM & Cloud SQL)
+  useEffect(() => {
+    fetch('/api/site-settings')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.visualBuilder && typeof data.visualBuilder === 'object') {
+          setPgVisualConfig(normalizeVisualBuilderConfig(data.visualBuilder));
+        }
+        if (data?.appearance && typeof data.appearance === 'object') {
+          setPgAppearance(clampAppearanceSettings(data.appearance as Partial<SiteAppearanceSettings>));
+        }
+      })
+      .catch(() => {
+        // Fallback silently if API unavailable
+      });
+  }, []);
+
   useEffect(() => {
     void testConnection();
 
@@ -231,8 +251,8 @@ export default function App() {
       subscribeCollection<CommentItem>('comments', INITIAL_COMMENTS, setComments, 'createdAt'),
       subscribeCollection<SatisfactionRating>('satisfactionRatings', INITIAL_RATINGS, setRatings, 'createdAt'),
       subscribeCollection<NewsletterEdition>('newsletterEditions', INITIAL_NEWSLETTER_EDITIONS, setNewsletterEditions, 'createdAt'),
-      subscribeSiteAppearance(setSavedAppearance),
-      subscribeVisualBuilder(setSavedVisualConfig),
+      subscribeSiteAppearance(setFsAppearance),
+      subscribeVisualBuilder(setFsVisualConfig),
     ];
 
     const authUnsub = onAuthStateChanged(auth, async (user) => {
@@ -291,13 +311,51 @@ export default function App() {
 
   const totalAmendmentsAllocated = amendments.reduce((acc, a) => acc + a.allocatedValue, 0);
   const currentPageMeta = PAGE_ITEMS.find((p) => p.id === activePage) || PAGE_ITEMS[0];
+  const savedAppearance = pgAppearance ?? fsAppearance ?? DEFAULT_APPEARANCE_SETTINGS;
+  const savedVisualConfig = pgVisualConfig ?? fsVisualConfig ?? DEFAULT_VISUAL_BUILDER_CONFIG;
   const effectiveAppearance = previewAppearance ?? savedAppearance;
+  const effectiveUserProfile = userProfile || localUser;
   const canEditVisual = Boolean(
-    userProfile &&
-      (userProfile.role === 'admin' ||
-        userProfile.role === 'gestor' ||
-        userProfile.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase())
+    effectiveUserProfile &&
+      (effectiveUserProfile.role === 'admin' ||
+        effectiveUserProfile.role === 'gestor' ||
+        effectiveUserProfile.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase())
   );
+
+  // If the user clicked "Editar Site" while logged out, switch straight into Visual Edit Mode once authenticated
+  useEffect(() => {
+    if (pendingVisualEdit && canEditVisual) {
+      setPendingVisualEdit(false);
+      setAdminOpen(false);
+      setAutoEnterEditNonce((n) => n + 1);
+    }
+  }, [pendingVisualEdit, canEditVisual]);
+
+  const handleOpenAdminModal = useCallback(() => {
+    setPendingVisualEdit(false);
+    setAdminOpen(true);
+  }, []);
+
+  const handleCloseAdminModal = useCallback(() => {
+    setPendingVisualEdit(false);
+    setAdminOpen(false);
+  }, []);
+
+  const handleLocalAuthSuccess = useCallback((token: string, user: UserProfile) => {
+    setLocalToken(token);
+    setLocalUser(user);
+  }, []);
+
+  const handleLocalLogout = useCallback(() => {
+    setLocalToken(null);
+    setLocalUser(null);
+  }, []);
+
+  const handleOpenVisualEditorFromAdmin = useCallback(() => {
+    setPendingVisualEdit(false);
+    setAdminOpen(false);
+    setAutoEnterEditNonce((n) => n + 1);
+  }, []);
 
   return (
     <>
@@ -320,8 +378,14 @@ export default function App() {
       <VisualEditorProvider
         savedConfig={savedVisualConfig}
         canEdit={canEditVisual}
+        localToken={localToken}
         activePage={activePage}
-        onRequestAuth={() => setAdminOpen(true)}
+        autoEnterNonce={autoEnterEditNonce}
+        onSavedConfig={setPgVisualConfig}
+        onRequestAuth={() => {
+          setPendingVisualEdit(true);
+          setAdminOpen(true);
+        }}
       >
         <PortalAppShell
           activePage={activePage}
@@ -362,10 +426,18 @@ export default function App() {
           searchOpen={searchOpen}
           setSearchOpen={setSearchOpen}
           adminOpen={adminOpen}
-          setAdminOpen={setAdminOpen}
+          onOpenAdmin={handleOpenAdminModal}
+          onCloseAdmin={handleCloseAdminModal}
           mobileNavOpen={mobileNavOpen}
           setMobileNavOpen={setMobileNavOpen}
           userProfile={userProfile}
+          effectiveUserProfile={effectiveUserProfile}
+          localToken={localToken}
+          localUser={localUser}
+          onLocalAuthSuccess={handleLocalAuthSuccess}
+          onLocalLogout={handleLocalLogout}
+          onSavedAppearance={setPgAppearance}
+          onOpenVisualEditorFromAdmin={handleOpenVisualEditorFromAdmin}
           handleOpenArticleFromSearch={handleOpenArticleFromSearch}
           navigateToSection={navigateToSection}
         />
@@ -414,10 +486,18 @@ interface PortalAppShellProps {
   searchOpen: boolean;
   setSearchOpen: (b: boolean) => void;
   adminOpen: boolean;
-  setAdminOpen: (b: boolean) => void;
+  onOpenAdmin: () => void;
+  onCloseAdmin: () => void;
   mobileNavOpen: boolean;
   setMobileNavOpen: React.Dispatch<React.SetStateAction<boolean>>;
   userProfile: UserProfile | null;
+  effectiveUserProfile: UserProfile | null;
+  localToken: string | null;
+  localUser: UserProfile | null;
+  onLocalAuthSuccess: (token: string, user: UserProfile) => void;
+  onLocalLogout: () => void;
+  onSavedAppearance: (settings: SiteAppearanceSettings) => void;
+  onOpenVisualEditorFromAdmin: () => void;
   handleOpenArticleFromSearch: (article: Article) => void;
   navigateToSection: (sectionId: string) => void;
 }
@@ -461,10 +541,18 @@ function PortalAppShell({
   searchOpen,
   setSearchOpen,
   adminOpen,
-  setAdminOpen,
+  onOpenAdmin,
+  onCloseAdmin,
   mobileNavOpen,
   setMobileNavOpen,
   userProfile,
+  effectiveUserProfile,
+  localToken,
+  localUser,
+  onLocalAuthSuccess,
+  onLocalLogout,
+  onSavedAppearance,
+  onOpenVisualEditorFromAdmin,
   handleOpenArticleFromSearch,
   navigateToSection,
 }: PortalAppShellProps) {
@@ -1044,10 +1132,10 @@ function PortalAppShell({
 
             <button
               type="button"
-              onClick={() => setAdminOpen(true)}
+              onClick={onOpenAdmin}
               className="px-3 sm:px-4 py-2 text-xs font-semibold text-white bg-[#15803D] hover:bg-[#166534] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {userProfile ? 'Painel Gestor' : 'Painel Editorial'}
+              {effectiveUserProfile ? 'Painel Gestor' : 'Painel Editorial'}
             </button>
 
             <button
@@ -1253,7 +1341,7 @@ function PortalAppShell({
             </p>
             <button
               type="button"
-              onClick={() => setAdminOpen(true)}
+              onClick={onOpenAdmin}
               className="mt-2 underline text-xs text-white hover:text-[#7DD3FC] cursor-pointer"
             >
               Acesso Editorial &amp; Gestores
@@ -1380,8 +1468,14 @@ function PortalAppShell({
       {/* Centralized Admin & Municipal Managers Portal */}
       <AdminDashboardModal
         open={adminOpen}
-        onClose={() => setAdminOpen(false)}
+        onClose={onCloseAdmin}
         userProfile={userProfile}
+        localToken={localToken}
+        localUser={localUser}
+        onLocalAuthSuccess={onLocalAuthSuccess}
+        onLocalLogout={onLocalLogout}
+        onSavedAppearance={onSavedAppearance}
+        onOpenVisualEditor={onOpenVisualEditorFromAdmin}
         articles={articles}
         proposals={proposals}
         amendments={amendments}

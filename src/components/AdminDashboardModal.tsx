@@ -76,6 +76,12 @@ interface AdminDashboardModalProps {
   open: boolean;
   onClose: () => void;
   userProfile: UserProfile | null;
+  localToken: string | null;
+  localUser: UserProfile | null;
+  onLocalAuthSuccess: (token: string, user: UserProfile) => void;
+  onLocalLogout: () => void;
+  onSavedAppearance: (settings: SiteAppearanceSettings) => void;
+  onOpenVisualEditor?: () => void;
   articles: Article[];
   proposals: Proposal[];
   amendments: Amendment[];
@@ -103,6 +109,12 @@ export function AdminDashboardModal({
   open,
   onClose,
   userProfile,
+  localToken,
+  localUser,
+  onLocalAuthSuccess,
+  onLocalLogout,
+  onSavedAppearance,
+  onOpenVisualEditor,
   articles,
   proposals,
   amendments,
@@ -120,9 +132,7 @@ export function AdminDashboardModal({
   const [authError, setAuthError] = useState('');
   const [seedingMsg, setSeedingMsg] = useState('');
 
-  // Local PostgreSQL password auth state (token kept strictly in React memory)
-  const [localToken, setLocalToken] = useState<string | null>(null);
-  const [localUser, setLocalUser] = useState<UserProfile | null>(null);
+  // Local PostgreSQL password auth form state (token & user are lifted to App.tsx)
   const [localStatus, setLocalStatus] = useState<{
     initialized: boolean;
     envPasscodeConfigured: boolean;
@@ -231,7 +241,7 @@ export function AdminDashboardModal({
   }, [open, appearance, effectiveUser]);
 
   useEffect(() => {
-    if (!open || !isStaff) return;
+    if (!open || !isStaff || !userProfile) return;
 
     const unsubs = [
       subscribeStaffCollection<CitizenRequest>('citizenRequests', setCitizenRequests),
@@ -249,7 +259,7 @@ export function AdminDashboardModal({
     return () => {
       unsubs.forEach((u) => u());
     };
-  }, [open, isStaff, isAdmin]);
+  }, [open, isStaff, isAdmin, userProfile]);
 
   const metrics = useMemo(() => {
     const views = engagementEvents.filter((e) => e.eventType === 'article_view').length;
@@ -275,13 +285,13 @@ export function AdminDashboardModal({
 
   const scopedRequests = useMemo(() => {
     return citizenRequests.filter((r) => {
-      if (isGestor && !isAdmin && userProfile?.municipality && r.municipality !== userProfile.municipality) {
+      if (isGestor && !isAdmin && effectiveUser?.municipality && r.municipality !== effectiveUser.municipality) {
         return false;
       }
       if (reqFilterStatus !== 'todos' && r.status !== reqFilterStatus) return false;
       return true;
     });
-  }, [citizenRequests, isGestor, isAdmin, userProfile, reqFilterStatus]);
+  }, [citizenRequests, isGestor, isAdmin, effectiveUser, reqFilterStatus]);
 
   if (!open) return null;
 
@@ -320,8 +330,7 @@ export function AdminDashboardModal({
       if (!res.ok || !data.token || !data.user) {
         throw new Error(data.error || 'Falha na autenticação.');
       }
-      setLocalToken(data.token);
-      setLocalUser(data.user);
+      onLocalAuthSuccess(data.token, data.user);
       setLocalPassword('');
       setActiveTab('infrastructure');
     } catch (err) {
@@ -420,9 +429,44 @@ export function AdminDashboardModal({
     e.preventDefault();
     setSavingAppearance(true);
     try {
-      await saveSiteAppearance(draftAppearance);
+      const currentUser = auth.currentUser;
+      if (currentUser) {
+        await saveSiteAppearance(draftAppearance);
+        try {
+          const idToken = await currentUser.getIdToken();
+          await fetch('/api/site-settings/appearance', {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${idToken}`,
+            },
+            body: JSON.stringify({ appearance: draftAppearance }),
+          });
+        } catch {
+          // Firestore persistence already succeeded
+        }
+      } else if (localToken) {
+        const res = await fetch('/api/site-settings/appearance', {
+          method: 'PUT',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${localToken}`,
+          },
+          body: JSON.stringify({ appearance: draftAppearance }),
+        });
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) {
+          throw new Error(data.error || 'Erro ao salvar transparências no servidor.');
+        }
+      } else {
+        throw new Error('Faça login como administrador para salvar as transparências.');
+      }
+
+      onSavedAppearance(draftAppearance);
       onPreviewAppearance(null);
       setFeedbackBanner('Transparências e aparência do portal salvas e aplicadas em tempo real.');
+    } catch (err) {
+      setFeedbackBanner(err instanceof Error ? err.message : 'Erro ao salvar aparência.');
     } finally {
       setSavingAppearance(false);
     }
@@ -590,12 +634,25 @@ export function AdminDashboardModal({
           </div>
 
           <div className="flex items-center gap-2">
+            {isStaff && onOpenVisualEditor && (
+              <button
+                type="button"
+                onClick={() => {
+                  onPreviewAppearance(null);
+                  onOpenVisualEditor();
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-semibold cursor-pointer"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Editar Site Visualmente</span>
+                <span className="sm:hidden">Editar Site</span>
+              </button>
+            )}
             {effectiveUser && (
               <button
                 type="button"
                 onClick={() => {
-                  setLocalToken(null);
-                  setLocalUser(null);
+                  onLocalLogout();
                   if (userProfile) {
                     void signOut(auth);
                   }

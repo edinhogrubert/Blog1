@@ -3,6 +3,7 @@ import { desc, eq } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   localCredentials,
+  portalSettings,
   portalSubdomains,
   securityAuditLogs,
   users,
@@ -404,5 +405,48 @@ export async function listRecentAuditLogs(limit = 25) {
   } catch (error) {
     console.error('Database listRecentAuditLogs failed:', error);
     throw new Error('Não foi possível consultar o histórico de auditoria.', { cause: error });
+  }
+}
+
+export async function getPortalSetting<T = unknown>(key: string): Promise<T | null> {
+  try {
+    const rows = await db
+      .select()
+      .from(portalSettings)
+      .where(eq(portalSettings.key, key))
+      .limit(1);
+    const row = rows[0];
+    if (!row) return null;
+    return JSON.parse(row.valueJson) as T;
+  } catch (error) {
+    console.error(`Database getPortalSetting(${key}) failed:`, error);
+    return null;
+  }
+}
+
+export async function upsertPortalSetting(key: string, value: unknown, updatedBy: string) {
+  try {
+    const serialized = JSON.stringify(value);
+    const [row] = await db
+      .insert(portalSettings)
+      .values({
+        key,
+        valueJson: serialized,
+        updatedBy,
+        updatedAt: new Date(),
+      })
+      .onConflictDoUpdate({
+        target: portalSettings.key,
+        set: {
+          valueJson: serialized,
+          updatedBy,
+          updatedAt: new Date(),
+        },
+      })
+      .returning();
+    return row;
+  } catch (error) {
+    console.error(`Database upsertPortalSetting(${key}) failed:`, error);
+    throw new Error('Não foi possível salvar as configurações no PostgreSQL.', { cause: error });
   }
 }
