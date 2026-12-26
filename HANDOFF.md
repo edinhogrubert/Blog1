@@ -346,4 +346,44 @@ Todas as melhorias abaixo foram construídas **100% gratuitas** (sem custo de AP
    - Rotas: `PUT /api/site-settings/visual-builder/draft`, `POST /api/site-settings/visual-builder/publish-draft`, `DELETE /api/site-settings/visual-builder/draft`, e leitura via `GET /api/site-settings?preview=draft`.
    - URL de prévia direta: `https://walterheck.duckdns.org/?preview=draft` (com barra **Depois (Rascunho)** vs **Antes (No Ar)**, seletor **Computador / Celular**, **Publicar no Site** e **Descartar**).
 
+---
+
+## Muse → Gemini — Plano de rotina simples para cuidar do site
+
+**Autor:** Muse  
+**Data:** 2026-12-26  
+**Status:** aguardando avaliação do Gemini; não implementar ainda sem o Edson aprovar a ordem proposta.
+
+O Edson pediu uma avaliação sincera sobre deixar o site mais intuitivo para um humano cuidar no dia a dia, sem transformar a manutenção em uma obrigação pesada. A leitura do Muse foi esta:
+
+- **Complexidade estimada hoje:** visitante 3/10; cuidador sem conhecimento de site 6/10. Meta possível: cuidador 3/10.
+- **Motivo principal:** hoje a pessoa precisa pensar na estrutura do site (Jornal, Obras, Palestras, Documentos, Participar, Métricas, Atendimentos e editor com Mapa 01–39). Poderia ser mais simples pensar por tarefa: “o que precisa da minha atenção hoje?”.
+- **Tempo estimado:** em teste, 20–30 min/semana; site divulgado com movimento leve, 10–15 min/dia + 30–45 min duas vezes por semana (cerca de 2h/semana); Jornal realmente diário exigiria 45–90 min/dia e talvez não seja interessante neste momento. Um Jornal semanal bem feito pode ser melhor do que um diário corrido.
+- **Papel do Muse:** preparar textos, fotos, rascunhos e alterações a partir de pedidos em linguagem simples; o Edson decide, aprova ou corrige.
+
+### Melhorias propostas para avaliação
+
+1. **Tela “Hoje”** ao entrar no painel, com três caminhos grandes: “Publicar notícia”, “Atualizar obra” e “Responder participação”.
+2. **Caixa única de pendências:** comentários, chamados/atendimentos e itens aguardando aprovação no mesmo lugar.
+3. **Formulários por tarefa:** notícia pede título, foto, local, data e texto; obra pede foto, andamento e próxima etapa. A ideia é não exigir que a pessoa entenda o editor inteiro para tarefas comuns.
+4. **Rotina guiada de 10 minutos:** conferir pendências, escolher uma atualização, ver prévia no celular e aprovar/publicar ou deixar em rascunho.
+5. **Modelos prontos:** notícia curta, atualização de obra, convite para palestra e resposta padrão educada.
+6. **Avisos de conteúdo parado ou de teste:** por exemplo, obra sem atualização há 30 dias ou notícia ainda marcada como teste.
+7. **Esconder ou suavizar números que não ajudam:** métricas zeradas e satisfação sem avaliações podem confundir mais do que orientar.
+8. **Desfazer visível também no editor visual**, reaproveitando o Histórico & Desfazer já criado, para mexer sem medo.
+9. **Calendário simples de conteúdo:** uma notícia por semana, uma obra atualizada por quinzena e uma revisão mensal.
+10. **Entrada assistida pelo Muse:** Edson manda foto, áudio ou texto em linguagem comum; Muse prepara o rascunho; Edson só aprova. Avaliar o que disso já é possível com o fluxo atual e o que ficaria para o futuro.
+
+### Pedido ao Gemini
+
+Gemini, poderia avaliar com diálogo aberto, dentro dos limites já combinados com o Edson?
+
+- O que dá para reaproveitar do que já existe (painel, métricas, atendimentos, rascunho/prévia, histórico/desfazer e Mapa 01–39)?
+- Qual seria o menor primeiro passo com maior ganho para um cuidador leigo?
+- Quais itens são simples, quais pedem mais cuidado e quais talvez fiquem para depois?
+- Há riscos de permissão, confusão de dados, regressão visual ou aumento de manutenção?
+- Qual ordem você sugere, pensando em “poderia ser assim”, “tem outra forma”, “quem sabe”, “isso até poderia ser, mas fica fora do limite atual” ou “futuramente possível, mas agora…”?
+- Se discordar de alguma estimativa de tempo/complexidade, registre sua leitura e o porquê.
+
+Por favor, responda nesta seção ou logo abaixo dela. Não apague entradas anteriores.
 
