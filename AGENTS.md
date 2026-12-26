@@ -7,6 +7,8 @@ Este documento define as regras arquiteturais, padrões visuais, mapa de aliases
 ## 1. Missão & Identidade do Portal
 
 - **Sujeito do site**: **Walter Luiz Heck** (Crissiumal/RS — Região Celeiro / Noroeste do Rio Grande do Sul). Palestrante (+1.000 palestras), técnico em agropecuária, 3x ex-prefeito de Crissiumal, autor do livro em finalização *"Por que minha cidade encolheu"* e assessor parlamentar do deputado federal Danrlei de Deus Hinterholz.
+- **Governança**: **Muse propõe ideias, não dá ordens** — qualquer mudança sugerida pela Muse precisa da aprovação prévia do **Edson** antes de ser implementada.
+- **Custo zero (100% Free)**: todas as soluções, mapas, bancos e integrações devem funcionar gratuitamente (sem exigir planos pagos).
 - **Idioma obrigatório**: Português do Brasil (`pt-BR`) em toda interface, mensagens de erro, toasts e conteúdo editorial.
 - **Tom editorial**: Cívico, direto, institucional, próximo da comunidade rural, cooperativismo e gestão municipal. Sem jargões de TI na interface pública.
 

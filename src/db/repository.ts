@@ -3,6 +3,8 @@ import { desc, eq } from 'drizzle-orm';
 import { db } from './index.ts';
 import {
   localCredentials,
+  portalEngagementEvents,
+  portalSettingRevisions,
   portalSettings,
   portalSubdomains,
   securityAuditLogs,
@@ -448,5 +450,119 @@ export async function upsertPortalSetting(key: string, value: unknown, updatedBy
   } catch (error) {
     console.error(`Database upsertPortalSetting(${key}) failed:`, error);
     throw new Error('Não foi possível salvar as configurações no PostgreSQL.', { cause: error });
+  }
+}
+
+export async function deletePortalSetting(key: string) {
+  try {
+    await db.delete(portalSettings).where(eq(portalSettings.key, key));
+  } catch (error) {
+    console.error(`Database deletePortalSetting(${key}) failed:`, error);
+  }
+}
+
+export async function savePortalSettingWithRevision(
+  key: 'visual_builder' | 'site_appearance',
+  value: unknown,
+  updatedBy: string,
+  summary: string
+) {
+  const serialized = JSON.stringify(value);
+  await upsertPortalSetting(key, value, updatedBy);
+  try {
+    await db.insert(portalSettingRevisions).values({
+      settingKey: key,
+      valueJson: serialized,
+      summary: summary.trim().slice(0, 180) || 'Atualização publicada no portal',
+      actorEmail: updatedBy,
+    });
+  } catch (error) {
+    console.error(`Database savePortalSettingWithRevision(${key}) revision insert failed:`, error);
+  }
+}
+
+export async function listPortalSettingRevisions(limit = 20) {
+  try {
+    return await db
+      .select({
+        id: portalSettingRevisions.id,
+        settingKey: portalSettingRevisions.settingKey,
+        summary: portalSettingRevisions.summary,
+        actorEmail: portalSettingRevisions.actorEmail,
+        createdAt: portalSettingRevisions.createdAt,
+      })
+      .from(portalSettingRevisions)
+      .orderBy(desc(portalSettingRevisions.createdAt))
+      .limit(limit);
+  } catch (error) {
+    console.error('Database listPortalSettingRevisions failed:', error);
+    return [];
+  }
+}
+
+export async function getPortalSettingRevisionById(id: number) {
+  try {
+    const rows = await db
+      .select()
+      .from(portalSettingRevisions)
+      .where(eq(portalSettingRevisions.id, id))
+      .limit(1);
+    return rows[0] ?? null;
+  } catch (error) {
+    console.error(`Database getPortalSettingRevisionById(${id}) failed:`, error);
+    return null;
+  }
+}
+
+export async function recordEngagementEventPg(params: {
+  eventType: 'article_view' | 'social_share' | 'search_query' | 'proposal_view';
+  targetId: string;
+  channel?: string;
+  municipality?: string;
+}) {
+  try {
+    await db.insert(portalEngagementEvents).values({
+      eventType: params.eventType,
+      targetId: params.targetId.slice(0, 120),
+      channel: (params.channel || '').slice(0, 60),
+      municipality: (params.municipality || '').slice(0, 80),
+    });
+  } catch (error) {
+    console.error('Database recordEngagementEventPg failed:', error);
+  }
+}
+
+export async function getEngagementMetricsPg() {
+  try {
+    const rows = await db
+      .select()
+      .from(portalEngagementEvents)
+      .orderBy(desc(portalEngagementEvents.createdAt))
+      .limit(500);
+
+    let views = 0;
+    let shares = 0;
+    let searches = 0;
+    for (const r of rows) {
+      if (r.eventType === 'article_view') views++;
+      else if (r.eventType === 'social_share') shares++;
+      else if (r.eventType === 'search_query') searches++;
+    }
+
+    return {
+      views,
+      shares,
+      searches,
+      recentEvents: rows.slice(0, 15).map((r) => ({
+        id: `pg-${r.id}`,
+        eventType: r.eventType as 'article_view' | 'social_share' | 'search_query' | 'proposal_view',
+        targetId: r.targetId,
+        channel: r.channel || undefined,
+        municipality: r.municipality || undefined,
+      })),
+    };
+  } catch (error) {
+    console.error('Database getEngagementMetricsPg failed:', error);
+    return { views: 0, shares: 0, searches: 0, recentEvents: [] };
   }
 }

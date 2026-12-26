@@ -56,10 +56,28 @@ export const securityAuditLogs = pgTable('security_audit_logs', {
 });
 
 export const portalSettings = pgTable('portal_settings', {
-  key: text('key').primaryKey(), // 'visual_builder' | 'site_appearance'
+  key: text('key').primaryKey(), // 'visual_builder' | 'visual_builder_draft' | 'site_appearance'
   valueJson: text('value_json').notNull(),
   updatedBy: text('updated_by').notNull().default(''),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
+export const portalSettingRevisions = pgTable('portal_setting_revisions', {
+  id: serial('id').primaryKey(),
+  settingKey: text('setting_key').notNull(), // 'visual_builder' | 'site_appearance'
+  valueJson: text('value_json').notNull(),
+  summary: text('summary').notNull().default(''),
+  actorEmail: text('actor_email').notNull().default(''),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const portalEngagementEvents = pgTable('portal_engagement_events', {
+  id: serial('id').primaryKey(),
+  eventType: text('event_type').notNull(), // 'article_view' | 'social_share' | 'search_query' | 'proposal_view'
+  targetId: text('target_id').notNull(),
+  channel: text('channel').notNull().default(''),
+  municipality: text('municipality').notNull().default(''),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
 export const usersRelations = relations(users, ({ many }) => ({

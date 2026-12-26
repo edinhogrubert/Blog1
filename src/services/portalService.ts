@@ -521,6 +521,22 @@ export async function logEngagementEvent(input: {
   if (input.channel) payload.channel = clampText(input.channel, 40);
   if (input.municipality) payload.municipality = clampText(input.municipality, 80);
 
+  // Record in PostgreSQL (works on self-hosted VM without Firebase Auth)
+  try {
+    void fetch('/api/engagement', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        eventType: input.eventType,
+        targetId: sanitizeId(input.targetId),
+        channel: input.channel ? clampText(input.channel, 40) : '',
+        municipality: input.municipality ? clampText(input.municipality, 80) : '',
+      }),
+    }).catch(() => {});
+  } catch {
+    // Non-blocking
+  }
+
   try {
     await setDoc(doc(db, 'engagementEvents', id), payload);
   } catch {

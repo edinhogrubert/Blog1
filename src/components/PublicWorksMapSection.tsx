@@ -10,6 +10,8 @@ import {
   useMap,
   useMapsLibrary,
 } from '@vis.gl/react-google-maps';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import { AlertTriangle, Compass, Filter, Layers, Loader2, Map as MapIcon, Satellite } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { InterventionType, PublicWork, WorkStatus } from '../types/portal';
@@ -25,6 +27,15 @@ type MapTypeOption = 'roadmap' | 'satellite' | 'hybrid';
 const DEFAULT_CENTER = { lat: -27.4986, lng: -54.1011 };
 const DEFAULT_ZOOM = 10;
 const MAPS_API_KEY = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined)?.trim() || '';
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 const INTERVENTION_TYPES: Array<'Todos' | InterventionType> = [
   'Todos',
@@ -231,11 +242,10 @@ function MapsStatusOverlay() {
       <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-[#F0F9FF]/95 p-6 text-center">
         <AlertTriangle className="w-7 h-7 text-amber-600 mb-2" />
         <p className="text-sm font-semibold text-[#10241D]">
-          Não foi possível carregar o Google Maps no momento
+          Mapa temporariamente indisponível
         </p>
         <p className="text-xs text-[#436157] mt-1 max-w-md">
-          Verifique a chave da API ou o limite diário da conta. A lista completa de obras ao lado
-          continua disponível para consulta.
+          Você pode consultar todas as obras, investimentos e andamento na lista completa ao lado.
         </p>
       </div>
     );
@@ -245,10 +255,172 @@ function MapsStatusOverlay() {
     <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#F0F9FF]/80">
       <div className="flex items-center gap-2 bg-white border border-[#BAE6FD] px-4 py-2.5 text-xs font-medium text-[#10241D] shadow-sm">
         <Loader2 className="w-4 h-4 animate-spin text-[#0284C7]" />
-        Carregando mapa oficial Google Maps...
+        Carregando mapa interativo de obras...
       </div>
     </div>
   );
+}
+
+interface FreeLeafletWorksMapProps {
+  works: PublicWork[];
+  activeWork: PublicWork | null;
+  mapType: MapTypeOption;
+  fitNonce: number;
+  onSelect: (id: string) => void;
+}
+
+function FreeLeafletWorksMap({
+  works,
+  activeWork,
+  mapType,
+  fitNonce,
+  onSelect,
+}: FreeLeafletWorksMapProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<L.Map | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
+  const markersLayerRef = useRef<L.LayerGroup | null>(null);
+  const [mapError, setMapError] = useState(false);
+
+  // Initialize Leaflet map once
+  useEffect(() => {
+    if (!containerRef.current || mapRef.current) return;
+    try {
+      const map = L.map(containerRef.current, {
+        center: [DEFAULT_CENTER.lat, DEFAULT_CENTER.lng],
+        zoom: DEFAULT_ZOOM,
+        scrollWheelZoom: false,
+      });
+      markersLayerRef.current = L.layerGroup().addTo(map);
+      mapRef.current = map;
+      return () => {
+        map.remove();
+        mapRef.current = null;
+        tileLayerRef.current = null;
+        markersLayerRef.current = null;
+      };
+    } catch {
+      setMapError(true);
+    }
+  }, []);
+
+  // Switch between OpenStreetMap (free) and Esri World Imagery Satellite (free)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (tileLayerRef.current) {
+      map.removeLayer(tileLayerRef.current);
+    }
+
+    const isSatellite = mapType === 'hybrid' || mapType === 'satellite';
+    const tileUrl = isSatellite
+      ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+      : 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+    const attribution = isSatellite
+      ? 'Imagens &copy; Esri · Satélite'
+      : '&copy; OpenStreetMap';
+
+    tileLayerRef.current = L.tileLayer(tileUrl, {
+      attribution,
+      maxZoom: 18,
+    }).addTo(map);
+  }, [mapType]);
+
+  // Render colored circle markers for filtered works
+  useEffect(() => {
+    const map = mapRef.current;
+    const layer = markersLayerRef.current;
+    if (!map || !layer) return;
+
+    layer.clearLayers();
+
+    works.forEach((work) => {
+      const isSelected = activeWork?.id === work.id;
+      const color = statusPinColor(work.status);
+      const marker = L.circleMarker([work.lat, work.lng], {
+        radius: isSelected ? 11 : 8,
+        fillColor: color,
+        color: '#FFFFFF',
+        weight: isSelected ? 3 : 2,
+        opacity: 1,
+        fillOpacity: 0.95,
+      });
+
+      const budgetText = work.budget.toLocaleString('pt-BR', {
+        style: 'currency',
+        currency: 'BRL',
+        maximumFractionDigits: 0,
+      });
+
+      marker.bindTooltip(`${work.title} — ${work.municipality}`, {
+        direction: 'top',
+        offset: [0, -8],
+      });
+
+      marker.bindPopup(
+        `<div style="min-width:190px;font-family:sans-serif">` +
+          `<div style="font-size:10px;font-weight:700;text-transform:uppercase;color:#0284C7">${escapeHtml(work.interventionType)} · ${escapeHtml(work.municipality)}</div>` +
+          `<div style="font-size:13px;font-weight:700;color:#10241D;margin-top:2px">${escapeHtml(work.title)}</div>` +
+          `<div style="font-size:11px;color:#436157;margin-top:2px">${escapeHtml(work.neighborhood)}</div>` +
+          `<div style="font-size:11px;margin-top:6px;padding-top:6px;border-top:1px solid #E2E8F0;display:flex;justify-content:space-between;gap:8px">` +
+          `<strong style="color:${color}">${escapeHtml(work.status)}</strong>` +
+          `<span>${work.progressPercent}% concluído</span>` +
+          `</div>` +
+          `<div style="font-size:11px;color:#57534E;margin-top:3px">Investimento: <strong style="color:#10241D">${escapeHtml(budgetText)}</strong></div>` +
+          `</div>`
+      );
+
+      marker.on('click', () => onSelect(work.id));
+      marker.addTo(layer);
+
+      if (isSelected) {
+        marker.bringToFront();
+      }
+    });
+  }, [works, activeWork, onSelect]);
+
+  // Smoothly focus the selected work
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !activeWork) return;
+    const currentZoom = map.getZoom();
+    map.flyTo([activeWork.lat, activeWork.lng], currentZoom < 12 ? 12 : currentZoom, {
+      duration: 0.45,
+    });
+  }, [activeWork]);
+
+  // Fit bounds on filter change or "Enquadrar todas" click
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || fitNonce === 0) return;
+    if (works.length === 0) {
+      map.setView([DEFAULT_CENTER.lat, DEFAULT_CENTER.lng], DEFAULT_ZOOM);
+      return;
+    }
+    if (works.length === 1) {
+      map.setView([works[0].lat, works[0].lng], 13);
+      return;
+    }
+    const bounds = L.latLngBounds(works.map((w) => [w.lat, w.lng] as [number, number]));
+    map.fitBounds(bounds, { padding: [36, 36] });
+  }, [fitNonce, works]);
+
+  if (mapError) {
+    return (
+      <div className="w-full h-full flex flex-col items-center justify-center bg-[#F0F9FF] p-6 text-center">
+        <AlertTriangle className="w-7 h-7 text-[#0284C7] mb-2" />
+        <p className="text-sm font-semibold text-[#10241D]">
+          Mapa temporariamente indisponível
+        </p>
+        <p className="text-xs text-[#436157] mt-1 max-w-md">
+          Você pode consultar todas as obras, investimentos e andamento na lista completa ao lado.
+        </p>
+      </div>
+    );
+  }
+
+  return <div ref={containerRef} className="w-full h-full z-0" />;
 }
 
 export function PublicWorksMapSection({
@@ -319,8 +491,8 @@ export function PublicWorksMapSection({
             </h2>
           </div>
           <p className="text-sm text-[#436157] max-w-xl leading-relaxed">
-            Acompanhe cada intervenção em execução nos municípios atendidos com mapa oficial Google
-            Maps, visão de satélite e detalhamento físico vinculado aos investimentos regionais.
+            Acompanhe cada intervenção em execução nos municípios atendidos com mapa interativo,
+            visão de satélite e detalhamento físico vinculado aos investimentos regionais.
           </p>
         </div>
 
@@ -482,7 +654,7 @@ export function PublicWorksMapSection({
 
             <div
               className="relative w-full h-[360px] sm:h-[450px] lg:h-[520px]"
-              aria-label="Mapa interativo de obras públicas no Google Maps"
+              aria-label="Mapa interativo de obras públicas"
             >
               {MAPS_API_KEY ? (
                 <APIProvider
@@ -523,17 +695,13 @@ export function PublicWorksMapSection({
                   </GoogleMap>
                 </APIProvider>
               ) : (
-                <div className="w-full h-full flex flex-col items-center justify-center bg-[#F0F9FF] p-6 text-center">
-                  <AlertTriangle className="w-7 h-7 text-[#0284C7] mb-2" />
-                  <p className="text-sm font-semibold text-[#10241D]">
-                    Chave do Google Maps ainda não configurada neste ambiente
-                  </p>
-                  <p className="text-xs text-[#436157] mt-1 max-w-md">
-                    Defina a variável <code className="font-mono">VITE_GOOGLE_MAPS_API_KEY</code>{' '}
-                    no servidor para exibir o mapa interativo. Você ainda pode explorar todas as
-                    obras no painel ao lado.
-                  </p>
-                </div>
+                <FreeLeafletWorksMap
+                  works={filteredWorks}
+                  activeWork={activeWork}
+                  mapType={mapType}
+                  fitNonce={fitNonce}
+                  onSelect={handleSelectWork}
+                />
               )}
             </div>
           </div>

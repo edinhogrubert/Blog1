@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useVisualEditor } from '../contexts/VisualEditorContext';
+import { getAliasCode, getAliasInfo } from '../lib/visualBuilder';
 import type { PageSectionItem, PortalPage } from '../types/portal';
 
 interface AliasBadgeProps {
@@ -26,6 +27,8 @@ export function AliasBadge({ alias, compact = false, tone = 'sky' }: AliasBadgeP
   if (!isEditMode || !showAliases) return null;
 
   const isCopied = copiedAlias === alias;
+  const code = getAliasCode(alias);
+  const info = getAliasInfo(alias);
 
   return (
     <button
@@ -35,7 +38,11 @@ export function AliasBadge({ alias, compact = false, tone = 'sky' }: AliasBadgeP
         e.preventDefault();
         copyAlias(alias);
       }}
-      title={`Clique para copiar o alias "${alias}" e usar com a IA`}
+      title={
+        info
+          ? `Área ${info.code} — ${info.friendlyName} (#${alias}). Clique para copiar.`
+          : `Clique para copiar o identificador #${alias}`
+      }
       className={`inline-flex items-center gap-1 font-mono-tabular font-semibold tracking-tight transition-colors cursor-pointer shrink-0 border ${
         compact ? 'px-1.5 py-0.5 text-[10px]' : 'px-2 py-0.5 text-[11px]'
       } ${
@@ -46,6 +53,15 @@ export function AliasBadge({ alias, compact = false, tone = 'sky' }: AliasBadgeP
           : 'bg-[#0F172A]/90 text-[#7DD3FC] border-[#38BDF8]/60 hover:bg-[#0284C7] hover:text-white'
       }`}
     >
+      {code && (
+        <span
+          className={`px-1 py-0.2 font-bold ${
+            isCopied ? 'bg-white/25 text-white' : 'bg-[#0284C7] text-white'
+          }`}
+        >
+          {code}
+        </span>
+      )}
       <span>#{alias}</span>
       {isCopied ? <Check className="w-3 h-3" /> : <Copy className="w-2.5 h-2.5 opacity-80" />}
     </button>

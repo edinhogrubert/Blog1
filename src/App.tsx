@@ -3,16 +3,21 @@ import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
+  Check,
   ClipboardCheck,
+  Eye,
   MapPin,
   Menu,
   MessageSquare,
+  Monitor,
   Newspaper,
   Pencil,
   Plus,
   RotateCcw,
   Search,
+  Smartphone,
   Sparkles,
+  Trash2,
   UserCheck,
   X,
 } from 'lucide-react';
@@ -156,6 +161,16 @@ export default function App() {
   const [previewAppearance, setPreviewAppearance] = useState<SiteAppearanceSettings | null>(null);
   const [pgVisualConfig, setPgVisualConfig] = useState<VisualBuilderConfig | null>(null);
   const [fsVisualConfig, setFsVisualConfig] = useState<VisualBuilderConfig | null>(null);
+  const [draftVisualConfig, setDraftVisualConfig] = useState<VisualBuilderConfig | null>(null);
+  const [hasDraft, setHasDraft] = useState(false);
+  const [draftPreviewActive, setDraftPreviewActive] = useState<boolean>(() =>
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('preview') === 'draft'
+  );
+  const [previewCompareMode, setPreviewCompareMode] = useState<'after' | 'before'>('after');
+  const [previewViewport, setPreviewViewport] = useState<'desktop' | 'mobile'>('desktop');
+  const [draftActionBusy, setDraftActionBusy] = useState(false);
+  const [draftFeedback, setDraftFeedback] = useState('');
   const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
 
   // Proposal comment form state
@@ -219,9 +234,10 @@ export default function App() {
       });
   }, []);
 
-  // Hydrate persisted visual builder & appearance from PostgreSQL (self-hosted VM & Cloud SQL)
+  // Hydrate persisted visual builder, draft & appearance from PostgreSQL (self-hosted VM & Cloud SQL)
   useEffect(() => {
-    fetch('/api/site-settings')
+    const query = draftPreviewActive ? '?preview=draft' : '';
+    fetch(`/api/site-settings${query}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (data?.visualBuilder && typeof data.visualBuilder === 'object') {
@@ -230,11 +246,17 @@ export default function App() {
         if (data?.appearance && typeof data.appearance === 'object') {
           setPgAppearance(clampAppearanceSettings(data.appearance as Partial<SiteAppearanceSettings>));
         }
+        if (typeof data?.hasDraft === 'boolean') {
+          setHasDraft(data.hasDraft);
+        }
+        if (data?.draftVisualBuilder && typeof data.draftVisualBuilder === 'object') {
+          setDraftVisualConfig(normalizeVisualBuilderConfig(data.draftVisualBuilder));
+        }
       })
       .catch(() => {
         // Fallback silently if API unavailable
       });
-  }, []);
+  }, [draftPreviewActive]);
 
   useEffect(() => {
     void testConnection();
@@ -312,7 +334,11 @@ export default function App() {
   const totalAmendmentsAllocated = amendments.reduce((acc, a) => acc + a.allocatedValue, 0);
   const currentPageMeta = PAGE_ITEMS.find((p) => p.id === activePage) || PAGE_ITEMS[0];
   const savedAppearance = pgAppearance ?? fsAppearance ?? DEFAULT_APPEARANCE_SETTINGS;
-  const savedVisualConfig = pgVisualConfig ?? fsVisualConfig ?? DEFAULT_VISUAL_BUILDER_CONFIG;
+  const liveVisualConfig = pgVisualConfig ?? fsVisualConfig ?? DEFAULT_VISUAL_BUILDER_CONFIG;
+  const savedVisualConfig =
+    draftPreviewActive && previewCompareMode === 'after' && draftVisualConfig
+      ? draftVisualConfig
+      : liveVisualConfig;
   const effectiveAppearance = previewAppearance ?? savedAppearance;
   const effectiveUserProfile = userProfile || localUser;
   const canEditVisual = Boolean(
@@ -321,6 +347,102 @@ export default function App() {
         effectiveUserProfile.role === 'gestor' ||
         effectiveUserProfile.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase())
   );
+
+  const getStaffBearerToken = useCallback(async (): Promise<string | null> => {
+    if (localToken) return localToken;
+    if (auth.currentUser) {
+      try {
+        return await auth.currentUser.getIdToken();
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }, [localToken]);
+
+  const handleSavedDraft = useCallback((cfg: VisualBuilderConfig) => {
+    setDraftVisualConfig(cfg);
+    setHasDraft(true);
+  }, []);
+
+  const handleOpenDraftPreview = useCallback(() => {
+    setPreviewCompareMode('after');
+    setDraftFeedback('');
+    setDraftPreviewActive(true);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      url.searchParams.set('preview', 'draft');
+      window.history.replaceState(null, '', url.toString());
+    }
+  }, []);
+
+  const handleExitDraftPreview = useCallback(() => {
+    setDraftPreviewActive(false);
+    setPreviewViewport('desktop');
+    setDraftFeedback('');
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('preview');
+      window.history.replaceState(null, '', url.toString());
+    }
+  }, []);
+
+  const handlePublishDraft = useCallback(async () => {
+    const token = await getStaffBearerToken();
+    if (!token) {
+      setDraftFeedback('Faça login no Painel Gestor para publicar o rascunho.');
+      return;
+    }
+    setDraftActionBusy(true);
+    setDraftFeedback('');
+    try {
+      const res = await fetch('/api/site-settings/visual-builder/publish-draft', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        visualBuilder?: Record<string, unknown>;
+      };
+      if (!res.ok || !data.visualBuilder) {
+        throw new Error(data.error || 'Não foi possível publicar o rascunho.');
+      }
+      setPgVisualConfig(normalizeVisualBuilderConfig(data.visualBuilder));
+      setDraftVisualConfig(null);
+      setHasDraft(false);
+      handleExitDraftPreview();
+    } catch (err) {
+      setDraftFeedback(err instanceof Error ? err.message : 'Erro ao publicar rascunho.');
+    } finally {
+      setDraftActionBusy(false);
+    }
+  }, [getStaffBearerToken, handleExitDraftPreview]);
+
+  const handleDiscardDraft = useCallback(async () => {
+    const token = await getStaffBearerToken();
+    if (!token) {
+      setDraftFeedback('Faça login no Painel Gestor para descartar o rascunho.');
+      return;
+    }
+    setDraftActionBusy(true);
+    setDraftFeedback('');
+    try {
+      const res = await fetch('/api/site-settings/visual-builder/draft', {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) {
+        throw new Error('Não foi possível descartar o rascunho.');
+      }
+      setDraftVisualConfig(null);
+      setHasDraft(false);
+      handleExitDraftPreview();
+    } catch (err) {
+      setDraftFeedback(err instanceof Error ? err.message : 'Erro ao descartar rascunho.');
+    } finally {
+      setDraftActionBusy(false);
+    }
+  }, [getStaffBearerToken, handleExitDraftPreview]);
 
   // If the user clicked "Editar Site" while logged out, switch straight into Visual Edit Mode once authenticated
   useEffect(() => {
@@ -354,11 +476,113 @@ export default function App() {
   const handleOpenVisualEditorFromAdmin = useCallback(() => {
     setPendingVisualEdit(false);
     setAdminOpen(false);
+    setDraftPreviewActive(false);
     setAutoEnterEditNonce((n) => n + 1);
   }, []);
 
   return (
     <>
+      {draftPreviewActive && (
+        <div className="sticky top-0 z-50 bg-[#0F172A] text-white border-b-2 border-[#F59E0B] shadow-md">
+          <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-[#D97706] text-white font-bold uppercase tracking-wider text-[10px]">
+                <Eye className="w-3.5 h-3.5" />
+                Prévia Segura
+              </span>
+              <div className="inline-flex border border-white/25 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setPreviewCompareMode('after')}
+                  className={`px-2.5 py-1 font-semibold cursor-pointer ${
+                    previewCompareMode === 'after'
+                      ? 'bg-[#0284C7] text-white'
+                      : 'bg-white/10 text-white/80 hover:bg-white/20'
+                  }`}
+                >
+                  Depois (Rascunho)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewCompareMode('before')}
+                  className={`px-2.5 py-1 font-semibold border-l border-white/25 cursor-pointer ${
+                    previewCompareMode === 'before'
+                      ? 'bg-[#15803D] text-white'
+                      : 'bg-white/10 text-white/80 hover:bg-white/20'
+                  }`}
+                >
+                  Antes (No Ar)
+                </button>
+              </div>
+              <div className="hidden md:inline-flex border border-white/25 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setPreviewViewport('desktop')}
+                  className={`inline-flex items-center gap-1 px-2 py-1 font-medium cursor-pointer ${
+                    previewViewport === 'desktop'
+                      ? 'bg-white text-[#0F172A]'
+                      : 'bg-white/10 text-white/80 hover:bg-white/20'
+                  }`}
+                >
+                  <Monitor className="w-3.5 h-3.5" />
+                  Computador
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewViewport('mobile')}
+                  className={`inline-flex items-center gap-1 px-2 py-1 font-medium border-l border-white/25 cursor-pointer ${
+                    previewViewport === 'mobile'
+                      ? 'bg-white text-[#0F172A]'
+                      : 'bg-white/10 text-white/80 hover:bg-white/20'
+                  }`}
+                >
+                  <Smartphone className="w-3.5 h-3.5" />
+                  Celular
+                </button>
+              </div>
+              {!draftVisualConfig && (
+                <span className="text-[#FDE68A]">
+                  Nenhum rascunho pendente — exibindo versão atual no ar.
+                </span>
+              )}
+              {draftFeedback && <span className="text-[#FCA5A5]">{draftFeedback}</span>}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {canEditVisual && draftVisualConfig && (
+                <>
+                  <button
+                    type="button"
+                    disabled={draftActionBusy}
+                    onClick={() => void handlePublishDraft()}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 bg-[#15803D] hover:bg-[#166534] text-white font-semibold disabled:opacity-50 cursor-pointer"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    {draftActionBusy ? 'Publicando...' : 'Publicar no Site'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={draftActionBusy}
+                    onClick={() => void handleDiscardDraft()}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-[#9A3412] hover:bg-[#7C2D12] text-white font-semibold disabled:opacity-50 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Descartar
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={handleExitDraftPreview}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white/15 hover:bg-white/25 border border-white/30 text-white font-semibold cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+                Sair da Prévia
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {gmpQuotaExceeded && (
         <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
           <span>
@@ -377,16 +601,26 @@ export default function App() {
       )}
       <VisualEditorProvider
         savedConfig={savedVisualConfig}
+        hasDraft={hasDraft}
         canEdit={canEditVisual}
         localToken={localToken}
         activePage={activePage}
         autoEnterNonce={autoEnterEditNonce}
         onSavedConfig={setPgVisualConfig}
+        onSavedDraft={handleSavedDraft}
+        onOpenDraftPreview={handleOpenDraftPreview}
         onRequestAuth={() => {
           setPendingVisualEdit(true);
           setAdminOpen(true);
         }}
       >
+        <div
+          className={
+            draftPreviewActive && previewViewport === 'mobile'
+              ? 'max-w-[430px] mx-auto shadow-2xl border-x border-[#CBE2DE] bg-[#F7FBF9]'
+              : ''
+          }
+        >
         <PortalAppShell
           activePage={activePage}
           openPage={openPage}
@@ -437,10 +671,12 @@ export default function App() {
           onLocalAuthSuccess={handleLocalAuthSuccess}
           onLocalLogout={handleLocalLogout}
           onSavedAppearance={setPgAppearance}
+          onRestoredVisualConfig={setPgVisualConfig}
           onOpenVisualEditorFromAdmin={handleOpenVisualEditorFromAdmin}
           handleOpenArticleFromSearch={handleOpenArticleFromSearch}
           navigateToSection={navigateToSection}
         />
+        </div>
         <VisualEditorOverlay />
       </VisualEditorProvider>
     </>
@@ -497,6 +733,7 @@ interface PortalAppShellProps {
   onLocalAuthSuccess: (token: string, user: UserProfile) => void;
   onLocalLogout: () => void;
   onSavedAppearance: (settings: SiteAppearanceSettings) => void;
+  onRestoredVisualConfig: (config: VisualBuilderConfig) => void;
   onOpenVisualEditorFromAdmin: () => void;
   handleOpenArticleFromSearch: (article: Article) => void;
   navigateToSection: (sectionId: string) => void;
@@ -552,6 +789,7 @@ function PortalAppShell({
   onLocalAuthSuccess,
   onLocalLogout,
   onSavedAppearance,
+  onRestoredVisualConfig,
   onOpenVisualEditorFromAdmin,
   handleOpenArticleFromSearch,
   navigateToSection,
@@ -1475,6 +1713,7 @@ function PortalAppShell({
         onLocalAuthSuccess={onLocalAuthSuccess}
         onLocalLogout={onLocalLogout}
         onSavedAppearance={onSavedAppearance}
+        onRestoredVisualConfig={onRestoredVisualConfig}
         onOpenVisualEditor={onOpenVisualEditorFromAdmin}
         articles={articles}
         proposals={proposals}

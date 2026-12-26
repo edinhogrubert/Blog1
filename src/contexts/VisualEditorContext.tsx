@@ -12,6 +12,7 @@ import { auth } from '../lib/firebase';
 import {
   createCustomSectionTemplate,
   DEFAULT_VISUAL_BUILDER_CONFIG,
+  getAliasInfo,
   normalizeVisualBuilderConfig,
   sanitizeAlias,
 } from '../lib/visualBuilder';
@@ -41,7 +42,9 @@ interface VisualEditorContextValue {
   activePage: PortalPage;
   config: VisualBuilderConfig;
   hasUnsavedChanges: boolean;
+  hasDraft: boolean;
   saving: boolean;
+  savingDraft: boolean;
   toastMessage: string;
   copiedAlias: string | null;
   imagePickerRequest: ImagePickerRequest | null;
@@ -79,6 +82,8 @@ interface VisualEditorContextValue {
   openImagePicker: (req: ImagePickerRequest) => void;
   closeImagePicker: () => void;
   saveChanges: () => Promise<void>;
+  saveDraft: () => Promise<boolean>;
+  openDraftPreview: () => void;
   discardChanges: () => void;
   resetToDefault: () => void;
   copyAlias: (alias: string) => void;
@@ -90,29 +95,36 @@ const VisualEditorContext = createContext<VisualEditorContextValue | null>(null)
 interface VisualEditorProviderProps {
   children: ReactNode;
   savedConfig: VisualBuilderConfig;
+  hasDraft?: boolean;
   canEdit: boolean;
   localToken: string | null;
   activePage: PortalPage;
   autoEnterNonce?: number;
   onRequestAuth: () => void;
   onSavedConfig?: (config: VisualBuilderConfig) => void;
+  onSavedDraft?: (config: VisualBuilderConfig) => void;
+  onOpenDraftPreview?: () => void;
 }
 
 export function VisualEditorProvider({
   children,
   savedConfig,
+  hasDraft = false,
   canEdit,
   localToken,
   activePage,
   autoEnterNonce = 0,
   onRequestAuth,
   onSavedConfig,
+  onSavedDraft,
+  onOpenDraftPreview,
 }: VisualEditorProviderProps) {
   const [isEditMode, setIsEditMode] = useState(false);
   const [showAliases, setShowAliases] = useState(true);
   const [draftConfig, setDraftConfig] = useState<VisualBuilderConfig>(savedConfig);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
   const [toastMessage, setToastMessage] = useState('');
   const [copiedAlias, setCopiedAlias] = useState<string | null>(null);
   const [imagePickerRequest, setImagePickerRequest] = useState<ImagePickerRequest | null>(null);
@@ -443,6 +455,50 @@ export function VisualEditorProvider({
     }
   }, [draftConfig, localToken, notify, onSavedConfig]);
 
+  const saveDraft = useCallback(async (): Promise<boolean> => {
+    setSavingDraft(true);
+    try {
+      const normalized = normalizeVisualBuilderConfig(draftConfig);
+      let bearerToken = localToken;
+      if (!bearerToken && auth.currentUser) {
+        bearerToken = await auth.currentUser.getIdToken();
+      }
+      if (!bearerToken) {
+        throw new Error('Faça login como gestor ou administrador para salvar um rascunho.');
+      }
+
+      const res = await fetch('/api/site-settings/visual-builder/draft', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${bearerToken}`,
+        },
+        body: JSON.stringify({ config: normalized }),
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        throw new Error(data.error || 'Não foi possível salvar o rascunho.');
+      }
+
+      onSavedDraft?.(normalized);
+      notify('Rascunho salvo! Abra a Prévia Antes/Depois para conferir antes de publicar.');
+      return true;
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Erro ao salvar rascunho.');
+      return false;
+    } finally {
+      setSavingDraft(false);
+    }
+  }, [draftConfig, localToken, notify, onSavedDraft]);
+
+  const openDraftPreview = useCallback(() => {
+    setIsEditMode(false);
+    setImagePickerRequest(null);
+    setAddSectionModal(null);
+    setAliasDrawerOpen(false);
+    onOpenDraftPreview?.();
+  }, [onOpenDraftPreview]);
+
   const discardChanges = useCallback(() => {
     setDraftConfig(savedConfig);
     setHasUnsavedChanges(false);
@@ -457,11 +513,17 @@ export function VisualEditorProvider({
 
   const copyAlias = useCallback(
     (alias: string) => {
+      const info = getAliasInfo(alias);
+      const copyPayload = info ? `${info.code} (#${alias})` : alias;
       if (typeof navigator !== 'undefined' && navigator.clipboard) {
-        void navigator.clipboard.writeText(alias);
+        void navigator.clipboard.writeText(copyPayload);
       }
       setCopiedAlias(alias);
-      notify(`Alias "${alias}" copiado! Diga à IA: "mude o ${alias}"`);
+      if (info) {
+        notify(`Área ${info.code} (${info.friendlyName}) copiada! Peça: "trocar o ${info.code}"`);
+      } else {
+        notify(`Identificador "${alias}" copiado!`);
+      }
     },
     [notify]
   );
@@ -476,7 +538,9 @@ export function VisualEditorProvider({
       activePage,
       config: activeConfig,
       hasUnsavedChanges,
+      hasDraft,
       saving,
+      savingDraft,
       toastMessage,
       copiedAlias,
       imagePickerRequest,
@@ -506,6 +570,8 @@ export function VisualEditorProvider({
       openImagePicker: (req) => setImagePickerRequest(req),
       closeImagePicker: () => setImagePickerRequest(null),
       saveChanges,
+      saveDraft,
+      openDraftPreview,
       discardChanges,
       resetToDefault,
       copyAlias,
@@ -519,7 +585,9 @@ export function VisualEditorProvider({
       activePage,
       activeConfig,
       hasUnsavedChanges,
+      hasDraft,
       saving,
+      savingDraft,
       toastMessage,
       copiedAlias,
       imagePickerRequest,
@@ -543,6 +611,8 @@ export function VisualEditorProvider({
       setTextOverride,
       resetTextOverride,
       saveChanges,
+      saveDraft,
+      openDraftPreview,
       discardChanges,
       resetToDefault,
       copyAlias,

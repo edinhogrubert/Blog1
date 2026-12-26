@@ -8,22 +8,29 @@ import {
   BOOTSTRAP_ADMIN_EMAIL,
   countAdminCredentials,
   deleteLocalCredential,
+  deletePortalSetting,
   deleteSubdomain,
   ensureDefaultSubdomains,
   findCredentialByEmail,
   findSubdomainBySlug,
+  getEngagementMetricsPg,
   getPortalSetting,
+  getPortalSettingRevisionById,
+  listPortalSettingRevisions,
   listRecentAuditLogs,
   listSafeCredentials,
   listSubdomains,
   markCredentialLogin,
   recordAuditLog,
+  recordEngagementEventPg,
+  savePortalSettingWithRevision,
   toggleSubdomainActive,
   upsertLocalCredential,
   upsertPortalSetting,
   upsertSubdomain,
   verifyPassword,
 } from './src/db/repository.ts';
+import { COMPONENT_ALIAS_REGISTRY } from './src/lib/siteMapRegistry.ts';
 import {
   issueLocalSessionToken,
   requireAdmin,
@@ -589,18 +596,32 @@ async function startServer() {
   });
 
   // ============================================================================
-  // PORTAL VISUAL BUILDER & APPEARANCE PERSISTENCE (PostgreSQL-backed)
+  // NUMBERED VISUAL SITE MAP + VISUAL BUILDER, DRAFTS, HISTORY & METRICS
   // ============================================================================
-  app.get('/api/site-settings', async (_req, res) => {
+  app.get('/api/site-map', (_req, res) => {
+    res.json({
+      items: COMPONENT_ALIAS_REGISTRY,
+      total: COMPONENT_ALIAS_REGISTRY.length,
+    });
+  });
+
+  app.get('/api/site-settings', async (req, res) => {
     try {
-      const [visualBuilder, appearance] = await Promise.all([
+      const includeDraft = req.query['preview'] === 'draft';
+      const [visualBuilder, appearance, draftVisualBuilder] = await Promise.all([
         getPortalSetting<Record<string, unknown>>('visual_builder'),
         getPortalSetting<Record<string, unknown>>('site_appearance'),
+        getPortalSetting<Record<string, unknown>>('visual_builder_draft'),
       ]);
-      res.json({ visualBuilder, appearance });
+      res.json({
+        visualBuilder,
+        appearance,
+        hasDraft: Boolean(draftVisualBuilder),
+        draftVisualBuilder: includeDraft ? draftVisualBuilder : null,
+      });
     } catch (error) {
       console.error('Failed to load site settings:', error);
-      res.json({ visualBuilder: null, appearance: null });
+      res.json({ visualBuilder: null, appearance: null, hasDraft: false, draftVisualBuilder: null });
     }
   });
 
@@ -612,22 +633,108 @@ async function startServer() {
     async (req: AuthRequest, res) => {
       try {
         const config = req.body?.config;
+        const summary =
+          typeof req.body?.summary === 'string' && req.body.summary.trim()
+            ? req.body.summary.trim().slice(0, 160)
+            : 'Alteração visual publicada no portal';
         if (!config || typeof config !== 'object' || !config.pages) {
           res.status(400).json({ error: 'Configuração visual inválida.' });
           return;
         }
-        await upsertPortalSetting('visual_builder', config, req.actor!.email);
+        await savePortalSettingWithRevision('visual_builder', config, req.actor!.email, summary);
         await recordAuditLog({
           actorEmail: req.actor!.email,
           actorRole: req.actor!.role,
           action: 'save_visual_builder',
           target: 'visual_builder',
-          details: 'Layout visual e componentes atualizados.',
+          details: summary,
         });
         res.json({ ok: true });
       } catch (error) {
         console.error('Failed to save visual builder config:', error);
         res.status(500).json({ error: 'Não foi possível salvar o layout visual.' });
+      }
+    }
+  );
+
+  app.put(
+    '/api/site-settings/visual-builder/draft',
+    express.json({ limit: '2mb' }),
+    requireAuth,
+    requireStaff,
+    async (req: AuthRequest, res) => {
+      try {
+        const config = req.body?.config;
+        if (!config || typeof config !== 'object' || !config.pages) {
+          res.status(400).json({ error: 'Rascunho visual inválido.' });
+          return;
+        }
+        await upsertPortalSetting('visual_builder_draft', config, req.actor!.email);
+        await recordAuditLog({
+          actorEmail: req.actor!.email,
+          actorRole: req.actor!.role,
+          action: 'save_visual_draft',
+          target: 'visual_builder_draft',
+          details: 'Rascunho salvo para prévia antes/depois.',
+        });
+        res.json({ ok: true, previewUrl: '/?preview=draft' });
+      } catch (error) {
+        console.error('Failed to save visual draft:', error);
+        res.status(500).json({ error: 'Não foi possível salvar o rascunho de prévia.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/site-settings/visual-builder/publish-draft',
+    requireAuth,
+    requireStaff,
+    async (req: AuthRequest, res) => {
+      try {
+        const draft = await getPortalSetting<Record<string, unknown>>('visual_builder_draft');
+        if (!draft) {
+          res.status(404).json({ error: 'Nenhum rascunho pendente para publicar.' });
+          return;
+        }
+        const summary =
+          typeof req.body?.summary === 'string' && req.body.summary.trim()
+            ? req.body.summary.trim().slice(0, 160)
+            : 'Rascunho aprovado e publicado no portal';
+        await savePortalSettingWithRevision('visual_builder', draft, req.actor!.email, summary);
+        await deletePortalSetting('visual_builder_draft');
+        await recordAuditLog({
+          actorEmail: req.actor!.email,
+          actorRole: req.actor!.role,
+          action: 'publish_visual_draft',
+          target: 'visual_builder',
+          details: summary,
+        });
+        res.json({ ok: true, visualBuilder: draft });
+      } catch (error) {
+        console.error('Failed to publish visual draft:', error);
+        res.status(500).json({ error: 'Não foi possível publicar o rascunho.' });
+      }
+    }
+  );
+
+  app.delete(
+    '/api/site-settings/visual-builder/draft',
+    requireAuth,
+    requireStaff,
+    async (req: AuthRequest, res) => {
+      try {
+        await deletePortalSetting('visual_builder_draft');
+        await recordAuditLog({
+          actorEmail: req.actor!.email,
+          actorRole: req.actor!.role,
+          action: 'discard_visual_draft',
+          target: 'visual_builder_draft',
+          details: 'Rascunho descartado.',
+        });
+        res.json({ ok: true });
+      } catch (error) {
+        console.error('Failed to discard visual draft:', error);
+        res.status(500).json({ error: 'Não foi possível descartar o rascunho.' });
       }
     }
   );
@@ -639,17 +746,21 @@ async function startServer() {
     async (req: AuthRequest, res) => {
       try {
         const appearance = req.body?.appearance;
+        const summary =
+          typeof req.body?.summary === 'string' && req.body.summary.trim()
+            ? req.body.summary.trim().slice(0, 160)
+            : 'Transparências e aparência atualizadas';
         if (!appearance || typeof appearance !== 'object') {
           res.status(400).json({ error: 'Configuração de aparência inválida.' });
           return;
         }
-        await upsertPortalSetting('site_appearance', appearance, req.actor!.email);
+        await savePortalSettingWithRevision('site_appearance', appearance, req.actor!.email, summary);
         await recordAuditLog({
           actorEmail: req.actor!.email,
           actorRole: req.actor!.role,
           action: 'save_site_appearance',
           target: 'site_appearance',
-          details: 'Transparências e aparência atualizadas.',
+          details: summary,
         });
         res.json({ ok: true });
       } catch (error) {
@@ -658,6 +769,83 @@ async function startServer() {
       }
     }
   );
+
+  app.get('/api/site-settings/history', requireAuth, requireStaff, async (_req, res) => {
+    try {
+      const revisions = await listPortalSettingRevisions(20);
+      res.json({ revisions });
+    } catch (error) {
+      console.error('Failed to load settings history:', error);
+      res.status(500).json({ error: 'Não foi possível carregar o histórico de alterações.' });
+    }
+  });
+
+  app.post(
+    '/api/site-settings/rollback/:id',
+    requireAuth,
+    requireStaff,
+    async (req: AuthRequest, res) => {
+      try {
+        const id = Number(req.params['id']);
+        if (!Number.isInteger(id) || id <= 0) {
+          res.status(400).json({ error: 'ID de versão inválido.' });
+          return;
+        }
+        const revision = await getPortalSettingRevisionById(id);
+        if (!revision) {
+          res.status(404).json({ error: 'Versão não encontrada no histórico.' });
+          return;
+        }
+        const parsed = JSON.parse(revision.valueJson) as Record<string, unknown>;
+        const settingKey =
+          revision.settingKey === 'site_appearance' ? 'site_appearance' : 'visual_builder';
+        const restoreSummary = `Versão restaurada: ${revision.summary || `#${id}`}`;
+        await savePortalSettingWithRevision(settingKey, parsed, req.actor!.email, restoreSummary);
+        await recordAuditLog({
+          actorEmail: req.actor!.email,
+          actorRole: req.actor!.role,
+          action: 'rollback_setting',
+          target: settingKey,
+          details: restoreSummary,
+        });
+        res.json({ ok: true, settingKey, restoredValue: parsed });
+      } catch (error) {
+        console.error('Failed to rollback setting revision:', error);
+        res.status(500).json({ error: 'Não foi possível restaurar a versão selecionada.' });
+      }
+    }
+  );
+
+  const validEngagementTypes = new Set(['article_view', 'social_share', 'search_query', 'proposal_view']);
+  app.post('/api/engagement', async (req, res) => {
+    try {
+      const eventType = typeof req.body?.eventType === 'string' ? req.body.eventType : '';
+      const targetId = typeof req.body?.targetId === 'string' ? req.body.targetId.trim() : '';
+      if (!validEngagementTypes.has(eventType) || !targetId) {
+        res.status(400).json({ ok: false });
+        return;
+      }
+      await recordEngagementEventPg({
+        eventType: eventType as 'article_view' | 'social_share' | 'search_query' | 'proposal_view',
+        targetId,
+        channel: typeof req.body?.channel === 'string' ? req.body.channel : '',
+        municipality: typeof req.body?.municipality === 'string' ? req.body.municipality : '',
+      });
+      res.status(201).json({ ok: true });
+    } catch {
+      res.status(200).json({ ok: false });
+    }
+  });
+
+  app.get('/api/admin/metrics', requireAuth, requireStaff, async (_req, res) => {
+    try {
+      const metrics = await getEngagementMetricsPg();
+      res.json(metrics);
+    } catch (error) {
+      console.error('Failed to load PostgreSQL metrics:', error);
+      res.status(500).json({ error: 'Não foi possível carregar métricas do portal.' });
+    }
+  });
 
   // ============================================================================
   // AUTHENTICATED IMAGE UPLOAD FOR VISUAL PAGE BUILDER (Firebase Admin or Local Staff)

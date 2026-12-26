@@ -4,10 +4,12 @@ import {
   Copy,
   Eye,
   EyeOff,
+  FileClock,
   Images,
   LayoutTemplate,
   Link2,
   Megaphone,
+  MessageSquarePlus,
   Plus,
   RotateCcw,
   Save,
@@ -44,7 +46,9 @@ export function VisualEditorOverlay() {
     activePage,
     config,
     hasUnsavedChanges,
+    hasDraft,
     saving,
+    savingDraft,
     toastMessage,
     copiedAlias,
     imagePickerRequest,
@@ -56,11 +60,16 @@ export function VisualEditorOverlay() {
     aliasDrawerOpen,
     setAliasDrawerOpen,
     saveChanges,
+    saveDraft,
+    openDraftPreview,
     discardChanges,
     resetToDefault,
     exitEditMode,
     copyAlias,
+    notify,
   } = useVisualEditor();
+
+  const [copiedPromptAlias, setCopiedPromptAlias] = useState<string | null>(null);
 
   // Image picker local state
   const [urlInput, setUrlInput] = useState('');
@@ -132,27 +141,77 @@ export function VisualEditorOverlay() {
   const customSectionAliases = pageSections
     .filter((s) => s.kind === 'custom')
     .flatMap((s) => {
-      const entries: Array<{ alias: string; kind: string; description: string }> = [
-        { alias: s.alias, kind: 'secao', description: `Seção personalizada: ${s.label}` },
+      const entries: Array<{
+        code?: string;
+        alias: string;
+        kind: string;
+        friendlyName: string;
+        description: string;
+      }> = [
+        {
+          alias: s.alias,
+          kind: 'secao',
+          friendlyName: s.label,
+          description: `Seção personalizada: ${s.label}`,
+        },
       ];
       if (s.customType === 'image_two_texts') {
         entries.push(
-          { alias: `foto_${s.alias}`, kind: 'imagem', description: `Imagem da seção ${s.alias}` },
-          { alias: `titulo_${s.alias}`, kind: 'texto', description: `Título da seção ${s.alias}` },
-          { alias: `texto1_${s.alias}`, kind: 'texto', description: `Texto 1 da seção ${s.alias}` },
-          { alias: `texto2_${s.alias}`, kind: 'texto', description: `Texto 2 da seção ${s.alias}` }
+          {
+            alias: `foto_${s.alias}`,
+            kind: 'imagem',
+            friendlyName: `Foto (${s.label})`,
+            description: `Imagem da seção ${s.alias}`,
+          },
+          {
+            alias: `titulo_${s.alias}`,
+            kind: 'texto',
+            friendlyName: `Título (${s.label})`,
+            description: `Título da seção ${s.alias}`,
+          },
+          {
+            alias: `texto1_${s.alias}`,
+            kind: 'texto',
+            friendlyName: `Texto 1 (${s.label})`,
+            description: `Texto 1 da seção ${s.alias}`,
+          },
+          {
+            alias: `texto2_${s.alias}`,
+            kind: 'texto',
+            friendlyName: `Texto 2 (${s.label})`,
+            description: `Texto 2 da seção ${s.alias}`,
+          }
         );
       } else if (s.customType === 'carousel' && s.data?.slides) {
         s.data.slides.forEach((sl, idx) => {
           entries.push({
             alias: sl.alias,
             kind: 'imagem',
+            friendlyName: `Slide ${idx + 1} (${s.label})`,
             description: `Foto ${idx + 1} do carrossel ${s.alias}`,
           });
         });
       }
       return entries;
     });
+
+  const buildPlainPrompt = (item: { code?: string; alias: string; kind: string; friendlyName: string }) => {
+    const ref = item.code ? `o ${item.code} (${item.friendlyName})` : `o #${item.alias} (${item.friendlyName})`;
+    if (item.kind === 'imagem') return `Trocar a foto d${ref} por esta foto que enviei.`;
+    if (item.kind === 'texto') return `Trocar o texto d${ref} por: "..."`;
+    if (item.kind === 'bloco') return `Esconder ou ajustar ${ref}.`;
+    return `Ajustar a seção ${ref}.`;
+  };
+
+  const handleCopyPrompt = (item: { code?: string; alias: string; kind: string; friendlyName: string }) => {
+    const promptText = buildPlainPrompt(item);
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      void navigator.clipboard.writeText(promptText);
+    }
+    setCopiedPromptAlias(item.alias);
+    notify(`Pedido pronto copiado: "${promptText}"`);
+    setTimeout(() => setCopiedPromptAlias(null), 1800);
+  };
 
   return (
     <>
@@ -195,7 +254,7 @@ export function VisualEditorOverlay() {
               }`}
             >
               {showAliases ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-              <span className="hidden sm:inline">Aliases IA</span>
+              <span className="hidden sm:inline">Números</span>
             </button>
 
             <button
@@ -204,7 +263,7 @@ export function VisualEditorOverlay() {
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-white/10 hover:bg-white/20 border border-white/25 text-xs font-medium cursor-pointer"
             >
               <Tag className="w-3.5 h-3.5 text-[#7DD3FC]" />
-              <span>Guia de Aliases</span>
+              <span>Mapa 01–39</span>
             </button>
 
             <button
@@ -238,12 +297,39 @@ export function VisualEditorOverlay() {
 
             <button
               type="button"
+              disabled={savingDraft}
+              onClick={async () => {
+                const ok = await saveDraft();
+                if (ok) {
+                  openDraftPreview();
+                }
+              }}
+              title="Salvar como rascunho e abrir prévia Antes / Depois sem publicar ainda"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#D97706] hover:bg-[#B45309] text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
+            >
+              <FileClock className="w-3.5 h-3.5" />
+              <span>{savingDraft ? 'Salvando...' : 'Ver Prévia'}</span>
+            </button>
+
+            {hasDraft && !hasUnsavedChanges && (
+              <button
+                type="button"
+                onClick={openDraftPreview}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-white/15 hover:bg-white/25 border border-[#FBBF24] text-[#FDE68A] text-xs font-semibold cursor-pointer"
+              >
+                <Eye className="w-3.5 h-3.5" />
+                <span className="hidden lg:inline">Antes/Depois</span>
+              </button>
+            )}
+
+            <button
+              type="button"
               disabled={saving}
               onClick={() => void saveChanges()}
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-[#15803D] hover:bg-[#166534] text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
             >
               <Save className="w-3.5 h-3.5" />
-              {saving ? 'Salvando...' : 'Salvar no Portal'}
+              {saving ? 'Publicando...' : 'Publicar Agora'}
             </button>
 
             <button
@@ -512,28 +598,28 @@ export function VisualEditorOverlay() {
         </div>
       )}
 
-      {/* Human & AI Component Alias Guide Drawer */}
+      {/* Numbered Visual Site Map Drawer (01..39) */}
       {aliasDrawerOpen && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Guia de Aliases para Humanos e IA"
+          aria-label="Mapa Visual Numerado do Portal"
           className="fixed inset-0 z-50 bg-black/60 flex justify-end"
         >
-          <div className="bg-white w-full max-w-md h-full flex flex-col border-l border-[#CBE2DE] text-[#10241D]">
+          <div className="bg-white w-full max-w-lg h-full flex flex-col border-l border-[#CBE2DE] text-[#10241D]">
             <div className="p-5 bg-[#0C4A6E] text-white flex items-center justify-between gap-3">
               <div>
                 <p className="text-[11px] uppercase tracking-widest text-[#7DD3FC] font-semibold">
-                  Ponte Humano ↔ IA
+                  Mapa Visual Numerado · Linguagem Simples
                 </p>
                 <h3 className="text-lg font-display font-semibold">
-                  Mapa de Aliases — {PAGE_LABELS[activePage]}
+                  Áreas da Página — {PAGE_LABELS[activePage]}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setAliasDrawerOpen(false)}
-                aria-label="Fechar guia"
+                aria-label="Fechar mapa visual"
                 className="p-1.5 text-white/80 hover:text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -541,42 +627,68 @@ export function VisualEditorOverlay() {
             </div>
 
             <div className="p-4 bg-[#F0F9FF] border-b border-[#BAE6FD] text-xs text-[#0369A1] leading-relaxed">
-              Clique em qualquer alias abaixo para copiar e pedir alterações à IA com precisão — por
-              exemplo: <strong>“mude o foto_capa_walter”</strong> ou{' '}
-              <strong>“oculte o selo_capa”</strong>.
+              Cada espaço do site tem um <strong>número fixo</strong>. Para pedir qualquer ajuste,
+              basta dizer o número — por exemplo: <strong>“Trocar a foto do 01”</strong> ou{' '}
+              <strong>“Esconder o 06”</strong>.
             </div>
 
             <div className="flex-1 overflow-y-auto divide-y divide-[#CBE2DE] p-4">
               {[...staticAliases, ...customSectionAliases].map((item) => {
                 const isCopied = copiedAlias === item.alias;
+                const isPromptCopied = copiedPromptAlias === item.alias;
                 return (
                   <div
                     key={item.alias}
-                    className="py-2.5 flex items-center justify-between gap-3 text-xs"
+                    className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs"
                   >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-mono-tabular font-bold text-[#0284C7]">
+                    <div className="min-w-0 flex items-start gap-2.5">
+                      <span className="shrink-0 w-8 h-8 flex items-center justify-center font-mono-tabular font-bold text-xs bg-[#0284C7] text-white">
+                        {item.code || '★'}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-semibold text-[#10241D]">{item.friendlyName}</span>
+                          <span className="text-[10px] uppercase tracking-wider text-[#436157] bg-[#F7FBF9] border border-[#CBE2DE] px-1.5 py-0.5">
+                            {item.kind}
+                          </span>
+                        </div>
+                        <p className="font-mono-tabular text-[11px] text-[#0284C7] mt-0.5">
                           #{item.alias}
-                        </span>
-                        <span className="text-[10px] uppercase tracking-wider text-[#436157] bg-[#F7FBF9] border border-[#CBE2DE] px-1.5 py-0.5">
-                          {item.kind}
-                        </span>
+                        </p>
+                        <p className="text-[#436157] text-[11px] mt-0.5">{item.description}</p>
                       </div>
-                      <p className="text-[#436157] mt-0.5">{item.description}</p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => copyAlias(item.alias)}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold shrink-0 cursor-pointer ${
-                        isCopied
-                          ? 'bg-[#15803D] text-white'
-                          : 'bg-[#F0F9FF] text-[#0284C7] border border-[#BAE6FD] hover:bg-[#0284C7] hover:text-white'
-                      }`}
-                    >
-                      {isCopied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
-                      {isCopied ? 'Copiado' : 'Copiar'}
-                    </button>
+                    <div className="flex items-center gap-1.5 shrink-0 pl-10 sm:pl-0">
+                      <button
+                        type="button"
+                        onClick={() => copyAlias(item.alias)}
+                        className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold cursor-pointer ${
+                          isCopied
+                            ? 'bg-[#15803D] text-white'
+                            : 'bg-[#F0F9FF] text-[#0284C7] border border-[#BAE6FD] hover:bg-[#0284C7] hover:text-white'
+                        }`}
+                      >
+                        {isCopied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                        {isCopied ? 'Copiado' : item.code ? `Nº ${item.code}` : 'Copiar'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyPrompt(item)}
+                        title="Copiar frase pronta para pedir alteração"
+                        className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold cursor-pointer ${
+                          isPromptCopied
+                            ? 'bg-[#15803D] text-white'
+                            : 'bg-[#F0FDF4] text-[#15803D] border border-[#BBF7D0] hover:bg-[#15803D] hover:text-white'
+                        }`}
+                      >
+                        {isPromptCopied ? (
+                          <Check className="w-3 h-3" />
+                        ) : (
+                          <MessageSquarePlus className="w-3 h-3" />
+                        )}
+                        {isPromptCopied ? 'Pronto' : 'Pedido'}
+                      </button>
+                    </div>
                   </div>
                 );
               })}

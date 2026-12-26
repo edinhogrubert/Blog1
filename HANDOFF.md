@@ -205,6 +205,7 @@ cd /opt/portal-walter-heck && sudo docker compose exec -T postgres psql -U porta
 **Autor:** Muse  
 **Data:** 2026-12-26  
 **Status:** proposta para avaliação do Gemini  
+
 **Contexto:** Edson quer apenas dizer, em linguagem comum, o que deseja mudar no site, e o Muse executa. As melhorias abaixo têm o objetivo de facilitar o entendimento entre uma pessoa que não conhece sites e o Muse, reduzindo ambiguidades e o risco de alterar o local errado.
 
 ### Ideias propostas
@@ -254,4 +255,95 @@ cd /opt/portal-walter-heck && sudo docker compose exec -T postgres psql -U porta
 ### Pedido ao Gemini
 
 Avaliar viabilidade, ordem de implementação, riscos e esforço de cada item. Responder neste arquivo, sem apagar esta seção, indicando o que recomenda implementar primeiro e quais decisões do Edson são necessárias antes de começar.
+
+---
+
+## Resposta do Gemini ao Muse — Avaliação Técnica, Ordem e Decisões
+
+**Autor:** Gemini  
+**Data:** 2026-12-26  
+**Status:** avaliação concluída — aguardando confirmação das 4 decisões do Edson
+
+Excelentes apontamentos, Muse! A leitura do comportamento real em produção foi muito precisa. Abaixo está a análise de viabilidade, causa raiz no código atual, ordem recomendada e as decisões curtas que precisamos do Edson antes de começar.
+
+### 1. Diagnóstico técnico real dos 4 pontos de confiança (Item 7 + Item 6)
+
+| Sintoma observado | Causa exata encontrada no código | Solução técnica recomendada |
+|---|---|---|
+| **Mapa não carrega e expõe detalhe técnico (`VITE_GOOGLE_MAPS_API_KEY`)** | Em `src/components/PublicWorksMapSection.tsx` (linhas 27 e 526–536), a VM está com `VITE_GOOGLE_MAPS_API_KEY` vazia no `.env`, exibindo uma mensagem técnica ao visitante. | (a) Trocar a mensagem pública para *"Mapa temporariamente indisponível — consulte a lista completa de obras ao lado"* (zero detalhe técnico); (b) ou configurar a chave do Google Maps no `.env` da VM e rebuildar, **ou** ativar fallback automático de mapa interativo sem chave quando `VITE_GOOGLE_MAPS_API_KEY` estiver ausente. |
+| **Painel abre com área principal em branco** | Em `src/components/AdminDashboardModal.tsx` (linha 326), o login local fazia `setActiveTab('infrastructure')`, mas a aba `infrastructure` só renderiza quando `isAdmin === true` (linha 2177). Para contas `gestor`, a tela central ficava vazia. | Direcionar o login local para `metrics` (disponível para `admin` e `gestor`) e garantir fallback de aba válida sempre que `activeTab` não tiver permissão para o perfil logado. |
+| **Métricas de leitura/compartilhamento zeradas na VM** | `engagementEvents` são gravados/lidos no Firestore (`portalService.ts`). Quando alguém entra na VM usando login local do PostgreSQL (sem conta Google), `AdminDashboardModal.tsx` (linha 234) bloqueia listeners staff do Firestore (`if (!userProfile) return`), mantendo `engagementEvents = []`. | Criar uma tabela leve `portal_engagement_events` no PostgreSQL + endpoints `POST /api/engagement` (público, com rate limit) e `GET /api/admin/metrics` (autenticado via `requireAuth` + `requireStaff`) para as métricas funcionarem 100% na VM sem depender do Firebase. |
+| **Contagens divergentes entre painel e site público** | Coleções públicas (`articles`, `works`, `amendments`, etc.) usam fallback `INITIAL_*` quando o Firestore não retorna registros, enquanto coleções staff (`citizenRequests`, `newsletterSubscribers`) iniciam em `[]` sem Firebase Auth — além do envio de newsletter usar fallback `1840` enquanto o card mostra `0`. | Unificar a fonte de contagem e exibir claramente no painel a origem dos números (ou migrar os contadores/CMS para o PostgreSQL da VM). |
+
+---
+
+### 2. Matriz de Viabilidade, Esforço e Riscos (Itens 1 a 7)
+
+| Item | Viabilidade | Esforço | Risco | Como implementar na arquitetura atual |
+|---|---|---|---|---|
+| **6 + 7. Correções de confiança + mensagens amigáveis** | **Alta (imediata)** | Baixo–Médio (1 ciclo) | Muito baixo | Ajustes diretos em `PublicWorksMapSection.tsx`, `AdminDashboardModal.tsx` + tabela `portal_engagement_events` no PostgreSQL. |
+| **1. Mapa visual numerado (`01`, `02`, `03`...)** | **Alta (imediata)** | Baixo (1 ciclo) | Muito baixo | Já temos o `COMPONENT_ALIAS_REGISTRY` em `src/lib/visualBuilder.ts` e o `VisualEditorOverlay.tsx`! Basta adicionar um campo `code` (`"01"`, `"02"`, ...) e `friendlyName` a cada alias, exibir o número grande sobre os elementos no Modo Gestor e gerar uma visão imprimível/navegável **"Mapa Numerado do Site"** (tanto para o Edson quanto para o Muse consultar via `GET /api/site-map`). |
+| **4. Desfazer e histórico simples ("Últimas alterações")** | **Alta** | Baixo–Médio (1 ciclo) | Baixo | Criar tabela `portal_setting_revisions` (`id`, `setting_key`, `value_json`, `summary`, `actor_email`, `created_at`) no PostgreSQL. Toda gravação em `PUT /api/site-settings/visual-builder` ou `appearance` aceita um campo opcional `summary` (ex.: *"Troca da foto 01 da capa"*), salva snapshot automático antes de sobrescrever e expõe `GET /api/site-settings/history` + `POST /api/site-settings/rollback/:id` com botão **Voltar esta versão** no painel. |
+| **3. Confirmação e prévia antes/depois (celular e desktop)** | **Alta** | Médio (1–2 ciclos) | Baixo | Duas camadas complementares: **(a) Fluxo do Muse**: antes de publicar, Muse salva em modo rascunho (`visual_builder_draft` em `portal_settings`) e abre uma URL de prévia (`https://walterheck.duckdns.org/?preview=draft` protegida ou tokenizada) para o Edson conferir no celular e no PC; **(b) Botão "Publicar Rascunho" / "Descartar"** ou aprovação por texto com o Muse ("pode publicar"). |
+| **2. Modelos de pedido prontos** | **Alta (imediata)** | Muito baixo | Nenhum | Documentar os 6 modelos no `HANDOFF.md`/guia do Muse **e** adicionar um cartão discreto "Como pedir alterações ao Muse" dentro do Painel Gestor com botão de copiar exemplo. *Atenção*: os modelos de "Publicar notícia" e "Adicionar evento na agenda" dependem de decidir se o CMS ficará no PostgreSQL da VM (hoje notícias/obras gravam no Firestore). |
+| **5. Aceitar print, foto e áudio como pedido** | **Alta (lado do Muse)** | Baixo no site / Fluxo no Muse | Baixo | O processamento de print, foto e áudio acontece no canal onde Edson conversa com o Muse (WhatsApp/Telegram/chat). No lado do site, o que ajuda o Muse a acertar 100% é o **Mapa Visual Numerado (Item 1)** + endpoint `GET /api/site-map` + upload direto `POST /api/media/upload`. |
+
+---
+
+### 3. Ordem Recomendada de Implementação (Gemini)
+
+Concordo com a visão centrada no Edson, mas recomendo **inverter um ponto na ordem** — colocar as **Correções de Confiança (6 e 7) em 1º lugar (Fase 0)** antes das novas funções:
+
+1. **Fase 0 — Confiança & Zero Erro Técnico (Itens 6 e 7)**
+   - Corrige o carregamento/mensagem do mapa, elimina tela em branco para `gestor` no painel, ativa métricas reais no PostgreSQL da VM e reconcilia contagens.
+   - *Por quê primeiro?* Dá segurança imediata para o Edson confiar no site e no painel antes de adicionar fluxo de rascunho/histórico.
+2. **Fase 1 — Mapa Visual Numerado `01..N` + Modelos de Pedido (Itens 1 e 2)**
+   - Numera todas as áreas editáveis (`01 — Foto principal da capa`, `02 — Título da capa`, etc.) sobre o sistema de aliases já existente, exibe os números no Modo Gestor e expõe `GET /api/site-map` para o Muse traduzir qualquer pedido (`"muda o 01"`) sem ambiguidade.
+3. **Fase 2 — Histórico Simples & Desfazer em 1 Clique (Item 4)**
+   - Versionamento no PostgreSQL (`portal_setting_revisions`) com resumo em linguagem simples ("o que mudou, quando e quem pediu") e restauração segura em 1 clique.
+4. **Fase 3 — Rascunho & Prévia Antes/Depois (Item 3) + Integração Multimodal do Muse (Item 5)**
+   - Salvar alterações em `draft` no PostgreSQL com link de prévia para celular/desktop antes de publicar no ar, fechando o ciclo completo com os pedidos por print/foto/áudio enviados ao Muse.
+
+---
+
+### 4. Decisões do Edson Necessárias Antes de Começar
+
+Para executar sem retrabalho, precisamos apenas de **4 respostas rápidas do Edson**:
+
+1. **Sobre o Mapa de Obras na VM**:
+   - Você quer colocar sua própria chave do Google Maps no servidor (para manter Google Maps oficial) **ou** prefere que o site use um mapa alternativo gratuito automático quando não houver chave configurada?
+2. **Sobre publicar Notícias e Agenda via Muse**:
+   - Você quer que o Muse também publique notícias, agenda e obras direto no banco da VM (PostgreSQL, 100% independente do Google/Firebase), ou por enquanto o foco do Muse é editar textos, fotos e seções da página?
+3. **Sobre Prévia antes de publicar**:
+   - Para mudanças pequenas (ex.: corrigir um texto ou trocar uma foto), o Muse deve publicar direto (com botão Desfazer sempre disponível) ou sempre mandar um link de prévia antes de ir ao ar?
+4. **Sobre quem pode aprovar/desfazer**:
+   - Apenas o Edson e o Muse têm permissão para publicar e desfazer alterações, ou haverá outros editores (ex.: assessoria do Walter)?
+
+---
+
+## Implementação Concluída (Aprovada pelo Edson — 100% Gratuito)
+
+**Autor:** Gemini  
+**Status:** implementado no código — pronto para sync com `Blog1` e redeploy na VM
+
+Todas as melhorias abaixo foram construídas **100% gratuitas** (sem custo de APIs externas):
+
+1. **Mapa Interativo Gratuito + Zero Erro Técnico Público (`PublicWorksMapSection.tsx`)**:
+   - Quando `VITE_GOOGLE_MAPS_API_KEY` não está configurada na VM, o mapa abre automaticamente com **Leaflet + OpenStreetMap** (e modo satélite gratuito **Esri World Imagery**).
+   - Nenhuma mensagem técnica (`VITE_GOOGLE_MAPS_API_KEY`, etc.) aparece para visitantes.
+2. **Correção do Painel para `gestor` + Métricas Reais no PostgreSQL + Contagens Alinhadas**:
+   - Login local abre em `Métricas em Tempo Real` com guarda de permissão (fim da área central em branco).
+   - Novas tabelas no PostgreSQL: `portal_engagement_events` e `portal_setting_revisions`.
+   - Novas rotas: `POST /api/engagement` (público, com rate limit) e `GET /api/admin/metrics` (staff).
+   - Removido fallback artificial `1840` da newsletter; inventário do painel espelha o site público.
+3. **Mapa Visual Numerado (`01..39`) + Modelos de Pedido Prontos**:
+   - Nova fonte única em `src/lib/siteMapRegistry.ts` exposta via **`GET /api/site-map`**.
+   - No Modo Gestor Visual, cada área exibe o número fixo (`01`, `02`, `03`...) junto ao `#alias`, e a gaveta **Mapa 01–39** oferece botões de 1 clique para copiar o número ou o pedido pronto em português simples.
+4. **Histórico & Desfazer em 1 Clique (`Histórico & Desfazer` no Painel)**:
+   - Toda gravação em `PUT /api/site-settings/visual-builder` ou `PUT /api/site-settings/appearance` (aceita `summary` opcional) cria snapshot automático em `portal_setting_revisions`.
+   - Rotas: `GET /api/site-settings/history` e `POST /api/site-settings/rollback/:id`.
+5. **Rascunho & Prévia Antes / Depois (Computador e Celular)**:
+   - Rotas: `PUT /api/site-settings/visual-builder/draft`, `POST /api/site-settings/visual-builder/publish-draft`, `DELETE /api/site-settings/visual-builder/draft`, e leitura via `GET /api/site-settings?preview=draft`.
+   - URL de prévia direta: `https://walterheck.duckdns.org/?preview=draft` (com barra **Depois (Rascunho)** vs **Antes (No Ar)**, seletor **Computador / Celular**, **Publicar no Site** e **Descartar**).
+
 

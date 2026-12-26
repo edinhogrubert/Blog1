@@ -101,77 +101,12 @@ export const PORTAL_IMAGE_LIBRARY: PortalGalleryImage[] = [
   },
 ];
 
-export interface ComponentAliasInfo {
-  alias: string;
-  page: PortalPage;
-  kind: 'secao' | 'imagem' | 'texto' | 'bloco';
-  description: string;
-}
-
-/**
- * Human & AI Friendly Alias Registry.
- * Every visible component in Edit Mode exposes its intuitive alias so a manager can
- * directly tell an AI assistant: "mude o foto_capa_walter" or "oculte o selo_capa".
- */
-export const COMPONENT_ALIAS_REGISTRY: ComponentAliasInfo[] = [
-  // Início
-  { alias: 'secao_capa', page: 'inicio', kind: 'secao', description: 'Seção 1 — Capa Principal de abertura com foto de Walter' },
-  { alias: 'foto_capa_walter', page: 'inicio', kind: 'imagem', description: 'Foto principal em tela cheia da capa inicial' },
-  { alias: 'faixa_topo_capa', page: 'inicio', kind: 'texto', description: 'Faixa superior com cidade, cargo e +1.000 palestras' },
-  { alias: 'titulo_capa', page: 'inicio', kind: 'texto', description: 'Frase principal em destaque na capa inicial' },
-  { alias: 'texto_capa', page: 'inicio', kind: 'texto', description: 'Parágrafo de apresentação abaixo do título da capa' },
-  { alias: 'botoes_capa', page: 'inicio', kind: 'bloco', description: 'Botões "Convidar Palestra" e "Palestras & Cooperativismo"' },
-  { alias: 'selo_capa', page: 'inicio', kind: 'texto', description: 'Selo de identificação no canto inferior direito da capa' },
-
-  { alias: 'secao_destaques_numeros', page: 'inicio', kind: 'secao', description: 'Seção 2 — Conceitos das Palestras e Indicadores Numéricos' },
-  { alias: 'cards_conceitos_inicio', page: 'inicio', kind: 'bloco', description: 'Grade com os 3 cartões de temas das palestras' },
-  { alias: 'painel_numeros_inicio', page: 'inicio', kind: 'bloco', description: 'Faixa com os 4 números (recursos, cidades, obras e dossiês)' },
-
-  { alias: 'secao_campo_imprensa', page: 'inicio', kind: 'secao', description: 'Seção 3 — Escuta Direta nos Encontros & Imprensa Regional' },
-  { alias: 'titulo_campo', page: 'inicio', kind: 'texto', description: 'Título da seção de encontros em campo e imprensa' },
-  { alias: 'texto_campo', page: 'inicio', kind: 'texto', description: 'Resumo lateral da seção de encontros em campo' },
-  { alias: 'bloco_roda_escuta', page: 'inicio', kind: 'bloco', description: 'Cartão esquerdo: Roda de Escuta com Produtores' },
-  { alias: 'foto_roda_escuta', page: 'inicio', kind: 'imagem', description: 'Foto da roda de conversa com produtores e jovens rurais' },
-  { alias: 'titulo_roda_escuta', page: 'inicio', kind: 'texto', description: 'Título abaixo da foto da roda de escuta' },
-  { alias: 'texto_roda_escuta', page: 'inicio', kind: 'texto', description: 'Legenda abaixo da foto da roda de escuta' },
-  { alias: 'bloco_radio_campo', page: 'inicio', kind: 'bloco', description: 'Cartão direito: Entrevista à Rádio 89.5 FM' },
-  { alias: 'foto_radio_campo', page: 'inicio', kind: 'imagem', description: 'Foto da entrevista à Rádio 89.5 FM em campo' },
-  { alias: 'titulo_radio_campo', page: 'inicio', kind: 'texto', description: 'Título abaixo da foto da entrevista de rádio' },
-  { alias: 'texto_radio_campo', page: 'inicio', kind: 'texto', description: 'Legenda abaixo da foto da entrevista de rádio' },
-
-  { alias: 'secao_atalhos_paginas', page: 'inicio', kind: 'secao', description: 'Seção 4 — Diretório de Áreas do Portal' },
-  { alias: 'grade_areas_portal', page: 'inicio', kind: 'bloco', description: 'Grade de cartões que abrem cada página interna' },
-
-  { alias: 'secao_clima_alertas', page: 'inicio', kind: 'secao', description: 'Seção 5 — Clima em Tempo Real e Alertas Regionais' },
-
-  // Jornal
-  { alias: 'secao_jornal_noticias', page: 'jornal', kind: 'secao', description: 'Jornal Agro & Cidades, Galeria de Fotos e Vídeos' },
-  { alias: 'titulo_jornal', page: 'jornal', kind: 'texto', description: 'Título principal no cabeçalho do Jornal' },
-  { alias: 'foto_jornal_manchete', page: 'jornal', kind: 'imagem', description: 'Foto principal da reportagem de manchete no Jornal' },
-  { alias: 'foto_galeria_1', page: 'jornal', kind: 'imagem', description: 'Fotos da Galeria de Eventos (foto_galeria_1, foto_galeria_2...)' },
-  { alias: 'foto_video_1', page: 'jornal', kind: 'imagem', description: 'Capas dos Vídeos de Depoimentos (foto_video_1, foto_video_2...)' },
-
-  // Palestras
-  { alias: 'secao_palestras_principal', page: 'palestras', kind: 'secao', description: 'Palestras, Livro, Transparência de Emendas e Dados Federais' },
-  { alias: 'foto_palestra_destaque', page: 'palestras', kind: 'imagem', description: 'Foto principal de Walter ministrando palestra' },
-  { alias: 'titulo_palestra_destaque', page: 'palestras', kind: 'texto', description: 'Título da palestra principal e do livro' },
-  { alias: 'texto_palestra_destaque', page: 'palestras', kind: 'texto', description: 'Descrição principal das palestras e consultorias' },
-
-  // Obras
-  { alias: 'secao_mapa_obras', page: 'obras', kind: 'secao', description: 'Mapa Interativo de Obras e Infraestrutura Regional' },
-
-  // Sobre
-  { alias: 'secao_sobre_biografia', page: 'sobre', kind: 'secao', description: 'Biografia, Fotos Históricas, Acervo e Contato' },
-  { alias: 'foto_sobre_radio', page: 'sobre', kind: 'imagem', description: 'Foto de Walter ao microfone em emissora de rádio' },
-  { alias: 'foto_sobre_assinatura', page: 'sobre', kind: 'imagem', description: 'Foto histórica de assinatura em Crissiumal/RS' },
-  { alias: 'titulo_sobre', page: 'sobre', kind: 'texto', description: 'Título principal da biografia em Sobre' },
-
-  // Participar
-  { alias: 'secao_participacao_cidada', page: 'participar', kind: 'secao', description: 'Solicitações, Protocolo, Avaliações, Newsletter e Convite' },
-  { alias: 'foto_convite_palco', page: 'participar', kind: 'imagem', description: 'Foto no palco no bloco de convite de palestras' },
-  { alias: 'titulo_convite_palco', page: 'participar', kind: 'texto', description: 'Título do bloco de convite para municípios e cooperativas' },
-  { alias: 'texto_convite_palco', page: 'participar', kind: 'texto', description: 'Texto explicativo do bloco de convite de palestras' },
-];
+export {
+  COMPONENT_ALIAS_REGISTRY,
+  getAliasCode,
+  getAliasInfo,
+  type ComponentAliasInfo,
+} from './siteMapRegistry';
 
 export const DEFAULT_VISUAL_BUILDER_CONFIG: VisualBuilderConfig = {
   pages: {

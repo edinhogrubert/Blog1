@@ -2,10 +2,13 @@ import { signInWithPopup, signOut } from 'firebase/auth';
 import {
   BarChart3,
   BellPlus,
+  Check,
   CheckCircle2,
   ClipboardList,
+  Copy,
   Database,
   FilePlus2,
+  History,
   LogIn,
   LogOut,
   Mail,
@@ -18,16 +21,18 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AdminInfrastructureTab } from './AdminInfrastructureTab';
 import { SENATOR_PORTRAIT_URL } from '../data/seedData';
 import {
+  clampAppearanceSettings,
   DEFAULT_APPEARANCE_SETTINGS,
   getHeaderBgClass,
   getHeroBadgeBgClass,
   getOpacityClass,
 } from '../lib/appearance';
 import { auth, BOOTSTRAP_ADMIN_EMAIL, googleProvider } from '../lib/firebase';
+import { normalizeVisualBuilderConfig } from '../lib/visualBuilder';
 import {
   createAmendment,
   createArticle,
@@ -70,7 +75,38 @@ import type {
   ServiceAlert,
   SiteAppearanceSettings,
   UserProfile,
+  VisualBuilderConfig,
 } from '../types/portal';
+
+interface SettingRevisionItem {
+  id: number;
+  settingKey: string;
+  summary: string;
+  actorEmail: string;
+  createdAt: string;
+}
+
+interface PgMetricsSnapshot {
+  views: number;
+  shares: number;
+  searches: number;
+  totalEvents: number;
+  recentEvents: Array<{
+    id: number;
+    eventType: string;
+    targetId: string;
+    channel: string;
+    municipality: string;
+    createdAt: string;
+  }>;
+}
+
+const PLAIN_REQUEST_TEMPLATES = [
+  { label: 'Trocar foto da capa', text: 'Trocar a foto do 01 (Foto principal da capa) por esta foto que enviei.' },
+  { label: 'Alterar frase principal', text: 'Trocar o texto do 02 (Título principal da capa) por: "..."' },
+  { label: 'Esconder / mostrar bloco', text: 'Esconder o 06 (Selo inferior direito da capa) e mostrar prévia antes de publicar.' },
+  { label: 'Nova foto comunitária', text: 'Trocar a foto do 10 (Foto da roda de escuta) e atualizar o texto do 11.' },
+];
 
 interface AdminDashboardModalProps {
   open: boolean;
@@ -81,6 +117,7 @@ interface AdminDashboardModalProps {
   onLocalAuthSuccess: (token: string, user: UserProfile) => void;
   onLocalLogout: () => void;
   onSavedAppearance: (settings: SiteAppearanceSettings) => void;
+  onRestoredVisualConfig?: (config: VisualBuilderConfig) => void;
   onOpenVisualEditor?: () => void;
   articles: Article[];
   proposals: Proposal[];
@@ -98,6 +135,7 @@ interface AdminDashboardModalProps {
 
 type AdminTab =
   | 'metrics'
+  | 'history'
   | 'appearance'
   | 'requests'
   | 'cms'
@@ -114,6 +152,7 @@ export function AdminDashboardModal({
   onLocalAuthSuccess,
   onLocalLogout,
   onSavedAppearance,
+  onRestoredVisualConfig,
   onOpenVisualEditor,
   articles,
   proposals,
@@ -145,6 +184,13 @@ export function AdminDashboardModal({
   // Appearance / Transparency draft state
   const [draftAppearance, setDraftAppearance] = useState<SiteAppearanceSettings>(appearance);
   const [savingAppearance, setSavingAppearance] = useState(false);
+
+  // Live PostgreSQL metrics & History/Undo revisions
+  const [pgMetrics, setPgMetrics] = useState<PgMetricsSnapshot | null>(null);
+  const [revisions, setRevisions] = useState<SettingRevisionItem[]>([]);
+  const [loadingRevisions, setLoadingRevisions] = useState(false);
+  const [rollingBackId, setRollingBackId] = useState<number | null>(null);
+  const [copiedTemplateIdx, setCopiedTemplateIdx] = useState<number | null>(null);
 
   // Staff-only realtime collections
   const [citizenRequests, setCitizenRequests] = useState<CitizenRequest[]>([]);
@@ -240,6 +286,76 @@ export function AdminDashboardModal({
     }
   }, [open, appearance, effectiveUser]);
 
+  const getStaffAuthHeader = useCallback(async (): Promise<string | null> => {
+    if (localToken) return `Bearer ${localToken}`;
+    if (auth.currentUser) {
+      try {
+        const token = await auth.currentUser.getIdToken();
+        return `Bearer ${token}`;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }, [localToken]);
+
+  // Prevent gestor accounts from ever landing on an admin-only blank tab
+  useEffect(() => {
+    if (open && isStaff && !isAdmin && !['metrics', 'requests', 'history'].includes(activeTab)) {
+      setActiveTab('metrics');
+    }
+  }, [open, isStaff, isAdmin, activeTab]);
+
+  // Fetch live PostgreSQL metrics (100% free on self-hosted VM)
+  useEffect(() => {
+    if (!open || !isStaff) return;
+    let cancelled = false;
+    (async () => {
+      const authHeader = await getStaffAuthHeader();
+      if (!authHeader || cancelled) return;
+      try {
+        const res = await fetch('/api/admin/metrics', {
+          headers: { Authorization: authHeader },
+        });
+        if (res.ok && !cancelled) {
+          const data = (await res.json()) as PgMetricsSnapshot;
+          setPgMetrics(data);
+        }
+      } catch {
+        // Ignore transient network failures
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, isStaff, activeTab, getStaffAuthHeader]);
+
+  // Fetch recent history snapshots for 1-click Undo
+  const loadRevisions = useCallback(async () => {
+    const authHeader = await getStaffAuthHeader();
+    if (!authHeader) return;
+    setLoadingRevisions(true);
+    try {
+      const res = await fetch('/api/site-settings/history', {
+        headers: { Authorization: authHeader },
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { revisions?: SettingRevisionItem[] };
+        setRevisions(Array.isArray(data.revisions) ? data.revisions : []);
+      }
+    } catch {
+      // Ignore transient network failures
+    } finally {
+      setLoadingRevisions(false);
+    }
+  }, [getStaffAuthHeader]);
+
+  useEffect(() => {
+    if (open && isStaff && activeTab === 'history') {
+      void loadRevisions();
+    }
+  }, [open, isStaff, activeTab, loadRevisions]);
+
   useEffect(() => {
     if (!open || !isStaff || !userProfile) return;
 
@@ -262,9 +378,12 @@ export function AdminDashboardModal({
   }, [open, isStaff, isAdmin, userProfile]);
 
   const metrics = useMemo(() => {
-    const views = engagementEvents.filter((e) => e.eventType === 'article_view').length;
-    const shares = engagementEvents.filter((e) => e.eventType === 'social_share').length;
-    const searches = engagementEvents.filter((e) => e.eventType === 'search_query').length;
+    const fsViews = engagementEvents.filter((e) => e.eventType === 'article_view').length;
+    const fsShares = engagementEvents.filter((e) => e.eventType === 'social_share').length;
+    const fsSearches = engagementEvents.filter((e) => e.eventType === 'search_query').length;
+    const views = Math.max(fsViews, pgMetrics?.views ?? 0);
+    const shares = Math.max(fsShares, pgMetrics?.shares ?? 0);
+    const searches = Math.max(fsSearches, pgMetrics?.searches ?? 0);
     const avgSatisfaction =
       ratings.length > 0
         ? (ratings.reduce((acc, r) => acc + r.score, 0) / ratings.length).toFixed(2)
@@ -281,7 +400,24 @@ export function AdminDashboardModal({
       closedRequests,
       totalSubscribers: subscribers.length,
     };
-  }, [engagementEvents, ratings, citizenRequests, subscribers]);
+  }, [engagementEvents, pgMetrics, ratings, citizenRequests, subscribers]);
+
+  const displayEngagementEvents = useMemo(() => {
+    if (engagementEvents.length > 0) {
+      return engagementEvents.slice(0, 12).map((evt) => ({
+        key: evt.id,
+        eventType: evt.eventType,
+        targetId: evt.targetId,
+        meta: evt.channel || evt.municipality || 'Portal',
+      }));
+    }
+    return (pgMetrics?.recentEvents || []).slice(0, 12).map((evt) => ({
+      key: String(evt.id),
+      eventType: evt.eventType,
+      targetId: evt.targetId,
+      meta: evt.channel || evt.municipality || 'Portal',
+    }));
+  }, [engagementEvents, pgMetrics]);
 
   const scopedRequests = useMemo(() => {
     return citizenRequests.filter((r) => {
@@ -338,11 +474,44 @@ export function AdminDashboardModal({
       }
       onLocalAuthSuccess(data.token, data.user);
       setLocalPassword('');
-      setActiveTab('infrastructure');
+      setActiveTab('metrics');
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Falha na autenticação.');
     } finally {
       setLocalBusy(false);
+    }
+  };
+
+  const handleRollbackRevision = async (rev: SettingRevisionItem) => {
+    const authHeader = await getStaffAuthHeader();
+    if (!authHeader) return;
+    setRollingBackId(rev.id);
+    try {
+      const res = await fetch(`/api/site-settings/rollback/${rev.id}`, {
+        method: 'POST',
+        headers: { Authorization: authHeader },
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        settingKey?: string;
+        value?: Record<string, unknown>;
+      };
+      if (!res.ok || !data.value) {
+        throw new Error(data.error || 'Não foi possível restaurar esta versão.');
+      }
+
+      if (data.settingKey === 'visual_builder') {
+        onRestoredVisualConfig?.(normalizeVisualBuilderConfig(data.value));
+      } else if (data.settingKey === 'appearance') {
+        onSavedAppearance(clampAppearanceSettings(data.value as Partial<SiteAppearanceSettings>));
+      }
+
+      setFeedbackBanner('Versão restaurada com sucesso! O site já foi atualizado.');
+      void loadRevisions();
+    } catch (err) {
+      setFeedbackBanner(err instanceof Error ? err.message : 'Erro ao restaurar versão.');
+    } finally {
+      setRollingBackId(null);
     }
   };
 
@@ -606,8 +775,8 @@ export function AdminDashboardModal({
       editionNumber: (newsletterEditions[0]?.editionNumber ?? 42) + 1,
       subject: nlSubject,
       highlights: nlHighlights,
-      recipientCount: subscribers.filter((s) => s.active).length || 1840,
-      sentByEmail: userProfile?.email || BOOTSTRAP_ADMIN_EMAIL,
+      recipientCount: subscribers.filter((s) => s.active).length,
+      sentByEmail: effectiveUser?.email || BOOTSTRAP_ADMIN_EMAIL,
     });
     setNlSubject('');
     setNlHighlights('');
@@ -815,6 +984,18 @@ export function AdminDashboardModal({
                 <ClipboardList className="w-4 h-4" />
                 Atendimentos ({scopedRequests.length})
               </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('history')}
+                className={`flex items-center gap-2.5 px-3 py-2.5 text-xs font-semibold whitespace-nowrap cursor-pointer ${
+                  activeTab === 'history'
+                    ? 'bg-[#0284C7] text-white'
+                    : 'text-[#1C1917] hover:bg-[#F0F9FF]'
+                }`}
+              >
+                <History className="w-4 h-4" />
+                Histórico &amp; Desfazer
+              </button>
               {isAdmin && (
                 <>
                   <button
@@ -921,7 +1102,8 @@ export function AdminDashboardModal({
                       Relatórios de Engajamento em Tempo Real
                     </h3>
                     <p className="text-xs text-[#57534E]">
-                      Indicadores consolidados ao vivo a partir das interações cidadãs no Firestore.
+                      Indicadores consolidados ao vivo a partir das leituras, compartilhamentos e
+                      buscas no portal.
                     </p>
                   </div>
 
@@ -945,9 +1127,9 @@ export function AdminDashboardModal({
                       </p>
                     </div>
                     <div className="bg-white border border-[#DFD9CE] p-4">
-                      <span className="text-xs text-[#57534E]">Chamados Abertos / Concluídos</span>
+                      <span className="text-xs text-[#57534E]">Buscas / Chamados Abertos</span>
                       <p className="font-mono-tabular text-2xl font-semibold text-[#1C1917] mt-1">
-                        {metrics.openRequests} / {metrics.closedRequests}
+                        {metrics.searches} / {metrics.openRequests}
                       </p>
                     </div>
                   </div>
@@ -955,20 +1137,28 @@ export function AdminDashboardModal({
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div className="bg-white border border-[#DFD9CE] p-5">
                       <h4 className="text-sm font-semibold text-[#1C1917] mb-3">
-                        Inventário Publicado no Portal
+                        Inventário Publicado no Portal (Sincronizado com o Site Público)
                       </h4>
                       <dl className="space-y-2 text-xs font-mono-tabular">
                         <div className="flex justify-between py-1 border-b border-[#DFD9CE]">
-                          <dt className="font-sans text-[#57534E]">Notícias publicadas</dt>
+                          <dt className="font-sans text-[#57534E]">Notícias no Jornal</dt>
                           <dd className="font-semibold">{articles.length}</dd>
                         </div>
                         <div className="flex justify-between py-1 border-b border-[#DFD9CE]">
-                          <dt className="font-sans text-[#57534E]">Obras no mapa</dt>
+                          <dt className="font-sans text-[#57534E]">Eixos / Palestras</dt>
+                          <dd className="font-semibold">{proposals.length}</dd>
+                        </div>
+                        <div className="flex justify-between py-1 border-b border-[#DFD9CE]">
+                          <dt className="font-sans text-[#57534E]">Obras no Mapa</dt>
                           <dd className="font-semibold">{works.length}</dd>
                         </div>
                         <div className="flex justify-between py-1 border-b border-[#DFD9CE]">
                           <dt className="font-sans text-[#57534E]">Emendas cadastradas</dt>
                           <dd className="font-semibold">{amendments.length}</dd>
+                        </div>
+                        <div className="flex justify-between py-1 border-b border-[#DFD9CE]">
+                          <dt className="font-sans text-[#57534E]">Cadernos &amp; Documentos</dt>
+                          <dd className="font-semibold">{documents.length}</dd>
                         </div>
                         <div className="flex justify-between py-1 border-b border-[#DFD9CE]">
                           <dt className="font-sans text-[#57534E]">Comentários cidadãos</dt>
@@ -985,29 +1175,155 @@ export function AdminDashboardModal({
                       <h4 className="text-sm font-semibold text-[#1C1917] mb-3">
                         Últimos Eventos de Engajamento
                       </h4>
-                      <div className="space-y-2 max-h-48 overflow-y-auto text-xs">
-                        {engagementEvents.length === 0 ? (
+                      <div className="space-y-2 max-h-56 overflow-y-auto text-xs">
+                        {displayEngagementEvents.length === 0 ? (
                           <p className="text-[#57534E]">
                             Eventos de leitura, compartilhamento e busca aparecerão aqui em tempo
-                            real.
+                            real assim que visitantes navegarem pelo portal.
                           </p>
                         ) : (
-                          engagementEvents.slice(0, 10).map((evt) => (
+                          displayEngagementEvents.map((evt) => (
                             <div
-                              key={evt.id}
+                              key={evt.key}
                               className="flex items-center justify-between py-1 border-b border-[#DFD9CE]"
                             >
                               <span className="font-medium text-[#1C1917]">
                                 {evt.eventType} · {evt.targetId}
                               </span>
-                              <span className="text-[#57534E]">
-                                {evt.channel || evt.municipality || 'Portal'}
-                              </span>
+                              <span className="text-[#57534E]">{evt.meta}</span>
                             </div>
                           ))
                         )}
                       </div>
                     </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Tab 1A: History & 1-Click Undo */}
+              {activeTab === 'history' && (
+                <div className="space-y-6">
+                  <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                    <div>
+                      <h3 className="text-2xl font-display font-semibold text-[#10241D]">
+                        Histórico de Mudanças &amp; Desfazer em 1 Clique
+                      </h3>
+                      <p className="text-xs text-[#436157] mt-1">
+                        Cada alteração visual ou de transparência salva uma cópia de segurança
+                        automática no PostgreSQL. Clique em “Voltar esta versão” a qualquer momento.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void loadRevisions()}
+                      className="inline-flex items-center gap-1.5 px-3 py-2 bg-white border border-[#CBE2DE] text-xs font-semibold text-[#10241D] hover:border-[#0284C7] cursor-pointer self-start sm:self-auto"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Atualizar Lista
+                    </button>
+                  </div>
+
+                  {/* Plain-language Request Templates */}
+                  <div className="bg-[#F0F9FF] border border-[#BAE6FD] p-4 space-y-3">
+                    <p className="text-xs font-semibold text-[#0369A1]">
+                      Modelos de Pedido em Linguagem Simples (1 clique para copiar)
+                    </p>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                      {PLAIN_REQUEST_TEMPLATES.map((tpl, idx) => {
+                        const copied = copiedTemplateIdx === idx;
+                        return (
+                          <div
+                            key={tpl.label}
+                            className="bg-white border border-[#BAE6FD] p-3 flex items-start justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-[#10241D]">{tpl.label}</p>
+                              <p className="text-[11px] text-[#436157] mt-0.5">{tpl.text}</p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                                  void navigator.clipboard.writeText(tpl.text);
+                                }
+                                setCopiedTemplateIdx(idx);
+                                setTimeout(() => setCopiedTemplateIdx(null), 1800);
+                              }}
+                              className={`shrink-0 inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold cursor-pointer ${
+                                copied
+                                  ? 'bg-[#15803D] text-white'
+                                  : 'bg-[#F0F9FF] text-[#0284C7] border border-[#BAE6FD] hover:bg-[#0284C7] hover:text-white'
+                              }`}
+                            >
+                              {copied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                              {copied ? 'Copiado' : 'Copiar'}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Saved Versions Timeline */}
+                  <div className="bg-white border border-[#CBE2DE] p-5 space-y-3">
+                    <h4 className="text-sm font-semibold text-[#10241D]">
+                      Versões Salvas Recentemente ({revisions.length})
+                    </h4>
+                    {loadingRevisions ? (
+                      <p className="text-xs text-[#436157] py-4">Carregando histórico...</p>
+                    ) : revisions.length === 0 ? (
+                      <p className="text-xs text-[#436157] py-4">
+                        Nenhuma versão salva registrada ainda. Assim que você salvar alterações no
+                        Modo Editar Site ou nas Transparências, elas aparecerão aqui para restauração
+                        rápida.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-[#CBE2DE]">
+                        {revisions.map((rev) => {
+                          const isVisual = rev.settingKey === 'visual_builder';
+                          const dateStr = new Date(rev.createdAt).toLocaleString('pt-BR', {
+                            day: '2-digit',
+                            month: '2-digit',
+                            year: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          });
+                          return (
+                            <div
+                              key={rev.id}
+                              className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                            >
+                              <div className="space-y-0.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span
+                                    className={`px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                                      isVisual
+                                        ? 'bg-[#E0F2FE] text-[#0369A1]'
+                                        : 'bg-[#DCFCE7] text-[#15803D]'
+                                    }`}
+                                  >
+                                    {isVisual ? 'Layout & Textos' : 'Transparências'}
+                                  </span>
+                                  <span className="font-semibold text-[#10241D]">{rev.summary}</span>
+                                </div>
+                                <p className="text-[11px] text-[#436157]">
+                                  {dateStr} · por {rev.actorEmail}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={rollingBackId === rev.id}
+                                onClick={() => void handleRollbackRevision(rev)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-semibold shrink-0 disabled:opacity-50 cursor-pointer"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                {rollingBackId === rev.id ? 'Restaurando...' : 'Voltar esta versão'}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
