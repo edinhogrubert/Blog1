@@ -1,0 +1,72 @@
+# ==========================================
+# CONTROLE DE VERSAO E SANDBOX
+# ==========================================
+.git
+.gitignore
+.dockerignore
+.aistudio
+
+# ==========================================
+# DEPENDENCIAS E BUILDS LOCAIS
+# (reconstruidos do zero dentro do stage builder)
+# ==========================================
+node_modules
+dist
+dist-server
+build
+coverage
+.vite
+**/*.tsbuildinfo
+
+# ==========================================
+# LOCKFILES DE OUTROS GERENCIADORES
+# (o Dockerfile utiliza npm)
+# ==========================================
+bun.lock
+bun.lockb
+
+# ==========================================
+# SEGREDOS, AMBIENTES E CHAVES
+# Nunca enviar .env real, chaves ou certificados ao contexto Docker
+# (raiz ou qualquer subdiretorio).
+# ==========================================
+.env
+**/.env
+.env.*
+**/.env.*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/rclone.conf
+
+# ==========================================
+# DADOS PERSISTENTES, UPLOADS E BACKUPS DA VPS
+# (montados por volume no docker-compose.yml; nunca embutir na imagem)
+# Nota: src/data/ e public/assets/aistudio/ sao preservados.
+# ==========================================
+data
+uploads
+backups
+public/assets/uploads
+**/*.sql.gz
+**/*.dump
+
+# ==========================================
+# LOGS, TEMPORARIOS E DOCUMENTACAO/SCRIPTS DE HOST
+# ==========================================
+**/*.log
+**/*.swp
+**/*.swo
+**/.DS_Store
+**/Thumbs.db
+README.md
+AGENTS.md
+HANDOFF.md
+ALTERAR.md
+deploy.sh
+backup.sh
+add-subdomain.sh
+Caddyfile.template
+docker-compose.yml
+Dockerfile

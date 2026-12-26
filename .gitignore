@@ -1,8 +1,62 @@
+# ==========================================
+# DEPENDENCIAS
+# ==========================================
 node_modules/
-build/
-dist/
-coverage/
+
+# ==========================================
+# BUILDS E ARQUIVOS GERADOS
+# Ancorados na raiz para nao afetar subpastas de codigo-fonte.
+# ==========================================
+/build/
+/dist/
+/dist-server/
+/coverage/
+.vite/
+*.tsbuildinfo
+
+# ==========================================
+# AMBIENTES E ARQUIVOS TEMPORARIOS
+# ==========================================
+.aistudio/
 .DS_Store
+Thumbs.db
 *.log
+*.swp
+*.swo
+
+# O projeto utiliza npm; nao versionar lockfiles de outros gerenciadores.
+# (preserva package-lock.json caso adotado no fluxo npm)
+bun.lock
+bun.lockb
+
+# ==========================================
+# VARIAVEIS DE AMBIENTE, CHAVES E DUMPS
+# Nunca versionar credenciais reais, chaves privadas ou dumps de banco.
+# Preservar os modelos publicos e sem segredos.
+# ==========================================
 .env*
 !.env.example
+!.env.vps.example
+*.pem
+*.key
+*.p12
+*.pfx
+rclone.conf
+*.sql.gz
+*.dump
+
+# ==========================================
+# DADOS LOCAIS E VOLUMES DA VPS
+# As barras iniciais limitam as regras a raiz do repositorio
+# (preserva src/data/ e public/assets/aistudio/).
+# ==========================================
+/data/
+/uploads/
+/backups/
+
+# ==========================================
+# UPLOADS DE USUARIOS
+# Preservar apenas o marcador da pasta, se existir.
+# ==========================================
+public/assets/uploads/*
+!public/assets/uploads/.gitkeep

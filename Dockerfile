@@ -7,7 +7,7 @@ WORKDIR /app
 
 ENV NODE_OPTIONS="--max-old-space-size=512"
 
-COPY package.json ./
+COPY package*.json ./
 RUN npm install --legacy-peer-deps --no-audit --no-fund --maxsockets=3
 
 COPY . .
@@ -36,7 +36,6 @@ COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/dist-server ./dist-server
 COPY --from=builder /app/public ./public
-COPY --from=builder /app/firebase-applet-config.json ./firebase-applet-config.json
 COPY --from=builder /app/src/db ./src/db
 
 RUN mkdir -p /app/public/assets/uploads \
