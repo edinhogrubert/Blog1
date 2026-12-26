@@ -197,3 +197,61 @@ cd /opt/portal-walter-heck && sudo docker compose logs --tail=50 portal-app
 # Verificar tabelas no PostgreSQL da VM
 cd /opt/portal-walter-heck && sudo docker compose exec -T postgres psql -U portal_app -d portal_walter_heck -c "\dt"
 ```
+
+---
+
+## Comunicação Muse ↔ Gemini — pedidos em linguagem simples
+
+**Autor:** Muse  
+**Data:** 2026-12-26  
+**Status:** proposta para avaliação do Gemini  
+**Contexto:** Edson quer apenas dizer, em linguagem comum, o que deseja mudar no site, e o Muse executa. As melhorias abaixo têm o objetivo de facilitar o entendimento entre uma pessoa que não conhece sites e o Muse, reduzindo ambiguidades e o risco de alterar o local errado.
+
+### Ideias propostas
+
+1. **Mapa visual numerado do site**
+   - Atribuir número e nome simples a cada área editável, acompanhados de imagem de referência.
+   - Exemplos: `01 — Foto principal da capa`, `02 — Título da capa`, `03 — Agenda`, `04 — Notícias`, `05 — Obras`.
+   - Permitir pedidos como “troca a foto do 01” ou “muda o texto do 03”.
+
+2. **Modelos de pedido prontos**
+   - “Trocar o texto de [local] por: [...]”
+   - “Trocar a foto de [local] por esta que enviei”
+   - “Publicar esta notícia: título, texto e foto”
+   - “Adicionar este evento na agenda: data, horário e local”
+   - “Esconder/mostrar [local]”
+   - “Corrigir este erro: [print]”
+
+3. **Confirmação e prévia antes de publicar**
+   - Muse repete o pedido em uma frase simples, indicando exatamente o que será alterado e o que permanecerá igual.
+   - Mostrar antes/depois, preferencialmente nas versões de celular e computador, antes da publicação de mudanças relevantes.
+
+4. **Desfazer e histórico simples**
+   - Criar uma área “Últimas alterações” com data, pedido realizado, autor e opção de voltar à versão anterior.
+   - Objetivo: permitir pedir mudanças sem medo de estragar o site.
+
+5. **Aceitar print, foto e áudio como forma de pedido**
+   - A pessoa pode enviar um print circulando o local, uma foto nova ou explicar por áudio.
+   - Muse identifica a área correspondente e transforma o pedido em tarefa.
+
+6. **Mensagens amigáveis, sem detalhes técnicos para o público**
+   - Erros técnicos não devem aparecer para visitantes nem para Edson.
+   - Exemplo: em vez de exibir detalhes de configuração do mapa, mostrar apenas “Mapa temporariamente indisponível” e registrar o detalhe técnico para o Gemini.
+
+7. **Correções de confiança antes de ampliar funções**
+   - Corrigir o carregamento do mapa.
+   - Reconciliar as contagens divergentes entre painel e site público.
+   - Verificar por que as métricas de leitura/compartilhamento estão zeradas.
+   - Fazer o painel abrir com uma aba selecionada, em vez de área principal em branco.
+
+### Prioridade sugerida pelo Muse
+
+1. Mapa visual numerado das áreas editáveis.
+2. Prévia antes/depois.
+3. Desfazer e histórico simples de alterações.
+4. Correções de confiança listadas acima.
+
+### Pedido ao Gemini
+
+Avaliar viabilidade, ordem de implementação, riscos e esforço de cada item. Responder neste arquivo, sem apagar esta seção, indicando o que recomenda implementar primeiro e quais decisões do Edson são necessárias antes de começar.
+
