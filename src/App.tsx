@@ -1,4 +1,3 @@
-import { onAuthStateChanged } from 'firebase/auth';
 import {
   ArrowLeft,
   ArrowRight,
@@ -22,7 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import { AdminDashboardModal } from './components/AdminDashboardModal';
+import { AdminDashboardModal, type AdminTabId } from './components/AdminDashboardModal';
 import { AdvancedSearchModal } from './components/AdvancedSearchModal';
 import { CitizenEngagementSection } from './components/CitizenEngagementSection';
 import { CustomPageSection } from './components/CustomPageSection';
@@ -62,15 +61,13 @@ import {
   getHeroBadgeBgClass,
   getOpacityClass,
 } from './lib/appearance';
-import { auth, BOOTSTRAP_ADMIN_EMAIL, testConnection } from './lib/firebase';
 import { DEFAULT_VISUAL_BUILDER_CONFIG, normalizeVisualBuilderConfig } from './lib/visualBuilder';
 import {
-  seedInitialDatabaseIfEmpty,
+  buildApiHeaders,
+  fetchPublicPortalBundle,
+  setApiClientContext,
   submitComment,
-  subscribeCollection,
-  subscribeSiteAppearance,
-  subscribeVisualBuilder,
-  syncUserProfile,
+  subscribePortalLiveEvents,
 } from './services/portalService';
 import type {
   Amendment,
@@ -150,18 +147,25 @@ export default function App() {
   const [selectedProposal, setSelectedProposal] = useState<Proposal | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
+  const [adminInitialTab, setAdminInitialTab] = useState<AdminTabId>('today');
+  const [resetTokenFromUrl, setResetTokenFromUrl] = useState<string>(() =>
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('reset_token') || ''
+      : ''
+  );
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [localToken, setLocalToken] = useState<string | null>(null);
   const [localUser, setLocalUser] = useState<UserProfile | null>(null);
+  const [activeSiteId, setActiveSiteId] = useState<number>(1);
+  const [activeSiteTitle, setActiveSiteTitle] = useState<string>('Portal Walter Luiz Heck');
+  const [activeSupportReason, setActiveSupportReason] = useState<string>('');
   const [pendingVisualEdit, setPendingVisualEdit] = useState(false);
   const [autoEnterEditNonce, setAutoEnterEditNonce] = useState(0);
   const [pgAppearance, setPgAppearance] = useState<SiteAppearanceSettings | null>(null);
-  const [fsAppearance, setFsAppearance] = useState<SiteAppearanceSettings | null>(null);
   const [previewAppearance, setPreviewAppearance] = useState<SiteAppearanceSettings | null>(null);
   const [pgVisualConfig, setPgVisualConfig] = useState<VisualBuilderConfig | null>(null);
-  const [fsVisualConfig, setFsVisualConfig] = useState<VisualBuilderConfig | null>(null);
   const [draftVisualConfig, setDraftVisualConfig] = useState<VisualBuilderConfig | null>(null);
+  const [draftVersion, setDraftVersion] = useState<number>(0);
   const [hasDraft, setHasDraft] = useState(false);
   const [draftPreviewActive, setDraftPreviewActive] = useState<boolean>(() =>
     typeof window !== 'undefined' &&
@@ -185,6 +189,48 @@ export default function App() {
     return () => window.removeEventListener('gmp-quota-exceeded', handleQuotaExceeded);
   }, []);
 
+  // Open password reset modal automatically when visiting /?reset_token=...
+  useEffect(() => {
+    if (resetTokenFromUrl) {
+      setAdminOpen(true);
+    }
+  }, [resetTokenFromUrl]);
+
+  const handleClearResetToken = useCallback(() => {
+    setResetTokenFromUrl('');
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('reset_token');
+      window.history.replaceState(null, '', url.toString());
+    }
+  }, []);
+
+  // Keep API client headers synced with auth token, siteId and support reason
+  useEffect(() => {
+    setApiClientContext({
+      token: localToken,
+      siteId: activeSiteId,
+      supportReason: activeSupportReason,
+    });
+  }, [localToken, activeSiteId, activeSupportReason]);
+
+  // Restore local PostgreSQL session automatically on F5 / page reload via HttpOnly cookie
+  useEffect(() => {
+    fetch('/api/auth/session', { credentials: 'include' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { authenticated?: boolean; user?: UserProfile } | null) => {
+        if (data?.authenticated && data.user) {
+          setLocalUser(data.user);
+          if (data.user.siteId && data.user.siteId > 0) {
+            setActiveSiteId(data.user.siteId);
+          }
+        }
+      })
+      .catch(() => {
+        // Not logged in
+      });
+  }, []);
+
   const openPage = useCallback((page: PortalPage) => {
     setActivePage(page);
     setMobileNavOpen(false);
@@ -205,9 +251,9 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
-  // Resolve subdomain routing (e.g. palestras.seudominio.com or ?sub=obras) from PostgreSQL registry
+  // Resolve subdomain & tenant context from PostgreSQL
   useEffect(() => {
-    if (typeof window === 'undefined' || window.location.hash) return;
+    if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
     const subParam = params.get('sub');
     const url = subParam
@@ -217,8 +263,11 @@ export default function App() {
     fetch(url)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
+        if (typeof data?.siteId === 'number' && data.siteId > 0) {
+          setActiveSiteId((prev) => (prev === 1 ? data.siteId : prev));
+        }
         const activeSub = data?.activeSubdomain;
-        if (!activeSub) return;
+        if (!activeSub || window.location.hash) return;
         if (activeSub.targetType === 'portal_page' && typeof activeSub.targetValue === 'string') {
           setActivePage(resolvePageFromHash(activeSub.targetValue));
         } else if (
@@ -230,70 +279,88 @@ export default function App() {
         }
       })
       .catch(() => {
-        // Ignore if offline or before DB schema push
+        // Ignore if offline
       });
   }, []);
 
-  // Hydrate persisted visual builder, draft & appearance from PostgreSQL (self-hosted VM & Cloud SQL)
-  useEffect(() => {
-    const query = draftPreviewActive ? '?preview=draft' : '';
-    fetch(`/api/site-settings${query}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data?.visualBuilder && typeof data.visualBuilder === 'object') {
-          setPgVisualConfig(normalizeVisualBuilderConfig(data.visualBuilder));
-        }
-        if (data?.appearance && typeof data.appearance === 'object') {
-          setPgAppearance(clampAppearanceSettings(data.appearance as Partial<SiteAppearanceSettings>));
-        }
-        if (typeof data?.hasDraft === 'boolean') {
-          setHasDraft(data.hasDraft);
-        }
-        if (data?.draftVisualBuilder && typeof data.draftVisualBuilder === 'object') {
-          setDraftVisualConfig(normalizeVisualBuilderConfig(data.draftVisualBuilder));
-        }
-      })
-      .catch(() => {
-        // Fallback silently if API unavailable
+  const loadSiteSettings = useCallback(async () => {
+    try {
+      const qs = new URLSearchParams();
+      if (activeSiteId > 0) qs.set('siteId', String(activeSiteId));
+      if (draftPreviewActive) qs.set('preview', 'draft');
+      const res = await fetch(`/api/site-settings?${qs.toString()}`, {
+        credentials: 'include',
+        headers: buildApiHeaders(),
       });
-  }, [draftPreviewActive]);
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data?.visualBuilder && typeof data.visualBuilder === 'object') {
+        setPgVisualConfig(normalizeVisualBuilderConfig(data.visualBuilder));
+      } else {
+        setPgVisualConfig(null);
+      }
+      if (data?.appearance && typeof data.appearance === 'object') {
+        setPgAppearance(
+          clampAppearanceSettings(data.appearance as Partial<SiteAppearanceSettings>)
+        );
+      } else {
+        setPgAppearance(null);
+      }
+      if (typeof data?.hasDraft === 'boolean') {
+        setHasDraft(data.hasDraft);
+      }
+      if (typeof data?.draftVersion === 'number') {
+        setDraftVersion(data.draftVersion);
+      }
+      if (data?.draftVisualBuilder && typeof data.draftVisualBuilder === 'object') {
+        setDraftVisualConfig(normalizeVisualBuilderConfig(data.draftVisualBuilder));
+      } else if (!data?.hasDraft) {
+        setDraftVisualConfig(null);
+      }
+    } catch {
+      // Keep current visual state on transient network error
+    }
+  }, [activeSiteId, draftPreviewActive]);
+
+  const loadPublicCms = useCallback(async () => {
+    try {
+      const bundle = await fetchPublicPortalBundle(activeSiteId);
+      if (bundle.municipalities.length > 0) setMunicipalities(bundle.municipalities);
+      setArticles(bundle.articles);
+      setProposals(bundle.proposals);
+      setAmendments(bundle.amendments);
+      setWorks(bundle.works);
+      setDocuments(bundle.documents);
+      if (bundle.mediaItems.length > 0) setMediaItems(bundle.mediaItems);
+      setAlerts(bundle.alerts);
+      setComments(bundle.comments);
+      setRatings(bundle.ratings);
+      setNewsletterEditions(bundle.newsletterEditions);
+    } catch {
+      // Keep seed data fallback if database is unreachable
+    }
+  }, [activeSiteId]);
+
+  const refreshAllPortalData = useCallback(async () => {
+    await Promise.all([loadPublicCms(), loadSiteSettings()]);
+  }, [loadPublicCms, loadSiteSettings]);
 
   useEffect(() => {
-    void testConnection();
+    void loadSiteSettings();
+  }, [loadSiteSettings]);
 
-    const unsubs = [
-      subscribeCollection<Municipality>('municipalities', INITIAL_MUNICIPALITIES, setMunicipalities),
-      subscribeCollection<Article>('articles', INITIAL_ARTICLES, setArticles, 'createdAt'),
-      subscribeCollection<Proposal>('proposals', INITIAL_PROPOSALS, setProposals, 'createdAt'),
-      subscribeCollection<Amendment>('amendments', INITIAL_AMENDMENTS, setAmendments, 'createdAt'),
-      subscribeCollection<PublicWork>('publicWorks', INITIAL_PUBLIC_WORKS, setWorks, 'createdAt'),
-      subscribeCollection<PublicDocument>('publicDocuments', INITIAL_DOCUMENTS, setDocuments, 'createdAt'),
-      subscribeCollection<MediaItem>('mediaItems', INITIAL_MEDIA_ITEMS, setMediaItems, 'createdAt'),
-      subscribeCollection<ServiceAlert>('serviceAlerts', INITIAL_ALERTS, setAlerts, 'createdAt'),
-      subscribeCollection<CommentItem>('comments', INITIAL_COMMENTS, setComments, 'createdAt'),
-      subscribeCollection<SatisfactionRating>('satisfactionRatings', INITIAL_RATINGS, setRatings, 'createdAt'),
-      subscribeCollection<NewsletterEdition>('newsletterEditions', INITIAL_NEWSLETTER_EDITIONS, setNewsletterEditions, 'createdAt'),
-      subscribeSiteAppearance(setFsAppearance),
-      subscribeVisualBuilder(setFsVisualConfig),
-    ];
-
-    const authUnsub = onAuthStateChanged(auth, async (user) => {
-      if (!user) {
-        setUserProfile(null);
-        return;
+  useEffect(() => {
+    void loadPublicCms();
+    const unsub = subscribePortalLiveEvents((evt) => {
+      if (evt.type === 'cms_updated' || evt.type === 'poll_refresh') {
+        void loadPublicCms();
       }
-      const profile = await syncUserProfile(user);
-      setUserProfile(profile);
-      if (profile.role === 'admin') {
-        void seedInitialDatabaseIfEmpty();
+      if (evt.type === 'settings_updated' || evt.type === 'poll_refresh') {
+        void loadSiteSettings();
       }
     });
-
-    return () => {
-      unsubs.forEach((u) => u());
-      authUnsub();
-    };
-  }, []);
+    return () => unsub();
+  }, [loadPublicCms, loadSiteSettings]);
 
   const municipalityNames = municipalities.map((m) => m.name);
 
@@ -333,36 +400,23 @@ export default function App() {
 
   const totalAmendmentsAllocated = amendments.reduce((acc, a) => acc + a.allocatedValue, 0);
   const currentPageMeta = PAGE_ITEMS.find((p) => p.id === activePage) || PAGE_ITEMS[0];
-  const savedAppearance = pgAppearance ?? fsAppearance ?? DEFAULT_APPEARANCE_SETTINGS;
-  const liveVisualConfig = pgVisualConfig ?? fsVisualConfig ?? DEFAULT_VISUAL_BUILDER_CONFIG;
+  const savedAppearance = pgAppearance ?? DEFAULT_APPEARANCE_SETTINGS;
+  const liveVisualConfig = pgVisualConfig ?? DEFAULT_VISUAL_BUILDER_CONFIG;
   const savedVisualConfig =
     draftPreviewActive && previewCompareMode === 'after' && draftVisualConfig
       ? draftVisualConfig
       : liveVisualConfig;
   const effectiveAppearance = previewAppearance ?? savedAppearance;
-  const effectiveUserProfile = userProfile || localUser;
+  const effectiveUserProfile = localUser;
   const canEditVisual = Boolean(
     effectiveUserProfile &&
-      (effectiveUserProfile.role === 'admin' ||
-        effectiveUserProfile.role === 'gestor' ||
-        effectiveUserProfile.email.toLowerCase() === BOOTSTRAP_ADMIN_EMAIL.toLowerCase())
+      (effectiveUserProfile.role === 'admin' || effectiveUserProfile.role === 'gestor')
   );
 
-  const getStaffBearerToken = useCallback(async (): Promise<string | null> => {
-    if (localToken) return localToken;
-    if (auth.currentUser) {
-      try {
-        return await auth.currentUser.getIdToken();
-      } catch {
-        return null;
-      }
-    }
-    return null;
-  }, [localToken]);
-
-  const handleSavedDraft = useCallback((cfg: VisualBuilderConfig) => {
+  const handleSavedDraft = useCallback((cfg: VisualBuilderConfig, version?: number) => {
     setDraftVisualConfig(cfg);
     setHasDraft(true);
+    if (typeof version === 'number') setDraftVersion(version);
   }, []);
 
   const handleOpenDraftPreview = useCallback(() => {
@@ -388,9 +442,8 @@ export default function App() {
   }, []);
 
   const handlePublishDraft = useCallback(async () => {
-    const token = await getStaffBearerToken();
-    if (!token) {
-      setDraftFeedback('Faça login no Painel Gestor para publicar o rascunho.');
+    if (!canEditVisual) {
+      setDraftFeedback('Faça login no Painel do Site para publicar o rascunho.');
       return;
     }
     setDraftActionBusy(true);
@@ -398,7 +451,8 @@ export default function App() {
     try {
       const res = await fetch('/api/site-settings/visual-builder/publish-draft', {
         method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'include',
+        headers: buildApiHeaders(),
       });
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
@@ -410,18 +464,18 @@ export default function App() {
       setPgVisualConfig(normalizeVisualBuilderConfig(data.visualBuilder));
       setDraftVisualConfig(null);
       setHasDraft(false);
+      setDraftVersion(0);
       handleExitDraftPreview();
     } catch (err) {
       setDraftFeedback(err instanceof Error ? err.message : 'Erro ao publicar rascunho.');
     } finally {
       setDraftActionBusy(false);
     }
-  }, [getStaffBearerToken, handleExitDraftPreview]);
+  }, [canEditVisual, handleExitDraftPreview]);
 
   const handleDiscardDraft = useCallback(async () => {
-    const token = await getStaffBearerToken();
-    if (!token) {
-      setDraftFeedback('Faça login no Painel Gestor para descartar o rascunho.');
+    if (!canEditVisual) {
+      setDraftFeedback('Faça login no Painel do Site para descartar o rascunho.');
       return;
     }
     setDraftActionBusy(true);
@@ -429,20 +483,22 @@ export default function App() {
     try {
       const res = await fetch('/api/site-settings/visual-builder/draft', {
         method: 'DELETE',
-        headers: { Authorization: `Bearer ${token}` },
+        credentials: 'include',
+        headers: buildApiHeaders(),
       });
       if (!res.ok) {
         throw new Error('Não foi possível descartar o rascunho.');
       }
       setDraftVisualConfig(null);
       setHasDraft(false);
+      setDraftVersion(0);
       handleExitDraftPreview();
     } catch (err) {
       setDraftFeedback(err instanceof Error ? err.message : 'Erro ao descartar rascunho.');
     } finally {
       setDraftActionBusy(false);
     }
-  }, [getStaffBearerToken, handleExitDraftPreview]);
+  }, [canEditVisual, handleExitDraftPreview]);
 
   // If the user clicked "Editar Site" while logged out, switch straight into Visual Edit Mode once authenticated
   useEffect(() => {
@@ -453,8 +509,9 @@ export default function App() {
     }
   }, [pendingVisualEdit, canEditVisual]);
 
-  const handleOpenAdminModal = useCallback(() => {
+  const handleOpenAdminModal = useCallback((tab: AdminTabId = 'today') => {
     setPendingVisualEdit(false);
+    setAdminInitialTab(tab);
     setAdminOpen(true);
   }, []);
 
@@ -466,11 +523,30 @@ export default function App() {
   const handleLocalAuthSuccess = useCallback((token: string, user: UserProfile) => {
     setLocalToken(token);
     setLocalUser(user);
+    if (user.siteId && user.siteId > 0) {
+      setActiveSiteId(user.siteId);
+    }
   }, []);
 
-  const handleLocalLogout = useCallback(() => {
+  const handleLocalLogout = useCallback(async () => {
+    try {
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildApiHeaders(),
+      });
+    } catch {
+      // Clear local state regardless
+    }
     setLocalToken(null);
     setLocalUser(null);
+    setActiveSupportReason('');
+  }, []);
+
+  const handleSwitchSite = useCallback((siteId: number, siteTitle: string, reason: string) => {
+    setActiveSiteId(siteId);
+    setActiveSiteTitle(siteTitle);
+    setActiveSupportReason(reason);
   }, []);
 
   const handleOpenVisualEditorFromAdmin = useCallback(() => {
@@ -602,6 +678,9 @@ export default function App() {
       <VisualEditorProvider
         savedConfig={savedVisualConfig}
         hasDraft={hasDraft}
+        draftVersion={draftVersion}
+        siteId={activeSiteId}
+        userEmail={effectiveUserProfile?.email || ''}
         canEdit={canEditVisual}
         localToken={localToken}
         activePage={activePage}
@@ -609,6 +688,7 @@ export default function App() {
         onSavedConfig={setPgVisualConfig}
         onSavedDraft={handleSavedDraft}
         onOpenDraftPreview={handleOpenDraftPreview}
+        onOpenVersionHistory={() => handleOpenAdminModal('history')}
         onRequestAuth={() => {
           setPendingVisualEdit(true);
           setAdminOpen(true);
@@ -660,19 +740,25 @@ export default function App() {
           searchOpen={searchOpen}
           setSearchOpen={setSearchOpen}
           adminOpen={adminOpen}
-          onOpenAdmin={handleOpenAdminModal}
+          adminInitialTab={adminInitialTab}
+          resetTokenFromUrl={resetTokenFromUrl}
+          onClearResetToken={handleClearResetToken}
+          onOpenAdmin={() => handleOpenAdminModal('today')}
           onCloseAdmin={handleCloseAdminModal}
           mobileNavOpen={mobileNavOpen}
           setMobileNavOpen={setMobileNavOpen}
-          userProfile={userProfile}
           effectiveUserProfile={effectiveUserProfile}
-          localToken={localToken}
-          localUser={localUser}
+          activeSiteId={activeSiteId}
+          activeSiteTitle={activeSiteTitle}
+          activeSupportReason={activeSupportReason}
+          hasVisualDraft={hasDraft}
           onLocalAuthSuccess={handleLocalAuthSuccess}
           onLocalLogout={handleLocalLogout}
+          onSwitchSite={handleSwitchSite}
           onSavedAppearance={setPgAppearance}
-          onRestoredVisualConfig={setPgVisualConfig}
           onOpenVisualEditorFromAdmin={handleOpenVisualEditorFromAdmin}
+          onOpenDraftPreview={handleOpenDraftPreview}
+          onPortalDataChanged={refreshAllPortalData}
           handleOpenArticleFromSearch={handleOpenArticleFromSearch}
           navigateToSection={navigateToSection}
         />
@@ -722,19 +808,25 @@ interface PortalAppShellProps {
   searchOpen: boolean;
   setSearchOpen: (b: boolean) => void;
   adminOpen: boolean;
+  adminInitialTab: AdminTabId;
+  resetTokenFromUrl: string;
+  onClearResetToken: () => void;
   onOpenAdmin: () => void;
   onCloseAdmin: () => void;
   mobileNavOpen: boolean;
   setMobileNavOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  userProfile: UserProfile | null;
   effectiveUserProfile: UserProfile | null;
-  localToken: string | null;
-  localUser: UserProfile | null;
+  activeSiteId: number;
+  activeSiteTitle: string;
+  activeSupportReason: string;
+  hasVisualDraft: boolean;
   onLocalAuthSuccess: (token: string, user: UserProfile) => void;
-  onLocalLogout: () => void;
+  onLocalLogout: () => Promise<void>;
+  onSwitchSite: (siteId: number, siteTitle: string, reason: string) => void;
   onSavedAppearance: (settings: SiteAppearanceSettings) => void;
-  onRestoredVisualConfig: (config: VisualBuilderConfig) => void;
   onOpenVisualEditorFromAdmin: () => void;
+  onOpenDraftPreview: () => void;
+  onPortalDataChanged: () => Promise<void>;
   handleOpenArticleFromSearch: (article: Article) => void;
   navigateToSection: (sectionId: string) => void;
 }
@@ -778,19 +870,25 @@ function PortalAppShell({
   searchOpen,
   setSearchOpen,
   adminOpen,
+  adminInitialTab,
+  resetTokenFromUrl,
+  onClearResetToken,
   onOpenAdmin,
   onCloseAdmin,
   mobileNavOpen,
   setMobileNavOpen,
-  userProfile,
   effectiveUserProfile,
-  localToken,
-  localUser,
+  activeSiteId,
+  activeSiteTitle,
+  activeSupportReason,
+  hasVisualDraft,
   onLocalAuthSuccess,
   onLocalLogout,
+  onSwitchSite,
   onSavedAppearance,
-  onRestoredVisualConfig,
   onOpenVisualEditorFromAdmin,
+  onOpenDraftPreview,
+  onPortalDataChanged,
   handleOpenArticleFromSearch,
   navigateToSection,
 }: PortalAppShellProps) {
@@ -1703,30 +1801,28 @@ function PortalAppShell({
         onNavigateSection={navigateToSection}
       />
 
-      {/* Centralized Admin & Municipal Managers Portal */}
+      {/* Centralized Self-Service & Provider Admin Portal */}
       <AdminDashboardModal
         open={adminOpen}
+        initialTab={adminInitialTab}
+        initialResetToken={resetTokenFromUrl}
+        onClearResetToken={onClearResetToken}
         onClose={onCloseAdmin}
-        userProfile={userProfile}
-        localToken={localToken}
-        localUser={localUser}
-        onLocalAuthSuccess={onLocalAuthSuccess}
-        onLocalLogout={onLocalLogout}
-        onSavedAppearance={onSavedAppearance}
-        onRestoredVisualConfig={onRestoredVisualConfig}
-        onOpenVisualEditor={onOpenVisualEditorFromAdmin}
-        articles={articles}
-        proposals={proposals}
-        amendments={amendments}
-        works={works}
-        documents={documents}
-        comments={comments}
-        ratings={ratings}
-        alerts={alerts}
-        newsletterEditions={newsletterEditions}
+        currentUser={effectiveUserProfile}
+        activeSiteId={activeSiteId}
+        activeSiteTitle={activeSiteTitle}
+        activeSupportReason={activeSupportReason}
+        hasVisualDraft={hasVisualDraft}
         municipalities={municipalityNames}
         appearance={savedAppearance}
         onPreviewAppearance={setPreviewAppearance}
+        onSavedAppearance={onSavedAppearance}
+        onAuthSuccess={onLocalAuthSuccess}
+        onLogout={onLocalLogout}
+        onSwitchSite={onSwitchSite}
+        onOpenVisualEditor={onOpenVisualEditorFromAdmin}
+        onOpenDraftPreview={onOpenDraftPreview}
+        onPortalDataChanged={onPortalDataChanged}
       />
     </div>
   );

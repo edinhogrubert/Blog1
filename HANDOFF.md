@@ -444,3 +444,32 @@ A direção de self-service está correta e a base já existe (edição visual, 
 
 O produto está mais perto do que longe da meta. O que falta não é mais funcionalidade, e sim **proteção contra erro humano e simplificação da linguagem**. Resolvendo os itens 1–4 e a camada de nomes, um cuidador leigo passa a operar com segurança e a meta 3/10 fica plausível.
 
+---
+
+## Entrega Concluída Localmente — Plano de 6 Partes (Independência do Firebase + Multi-Cliente + Self-Service)
+
+**Data:** 2026-12-26  
+**Status:** implementado localmente e validado em build/lint/schema neste ambiente; **ainda não implantado na VM de produção** (requer commit/push no GitHub e execução do `deploy.sh` + validação do `backup.sh --verify` com `PORTAL_RCLONE_REMOTE` na VM).
+
+### O que foi entregue em cada parte
+
+1. **Parte 1 — Sincronização & Blindagem Imediata (P0):**
+   - `HANDOFF.md` e `ALTERAR.md` sincronizados no projeto.
+   - `VisualEditorContext.tsx` e `VisualEditorOverlay.tsx` blindados com confirmação antes de sair/descartar/restaurar, aviso `beforeunload`, backup automático de rascunho no navegador (com banner de recuperação), botão **Desfazer** visível e compressão automática de fotos de celular + conversão iPhone HEIC (`src/lib/imageCompressor.ts` + `heic2any`).
+   - Sessão persistente via cookie `HttpOnly` no PostgreSQL (não cai ao apertar F5).
+2. **Parte 2 — Multi-Cliente, 2 Níveis de Painel & Auditoria Transparente:**
+   - Tabelas `clients`, `sites`, `user_site_roles` criadas no PostgreSQL e aplicadas no banco via Drizzle; todas as rotas validam `siteId` no backend (`src/middleware/auth.ts`).
+   - Separação estrita entre **Painel Técnico do Provedor** (`AdminProviderTab.tsx`, exclusivo `provider_admin`) e **Painel do Cliente** (`AdminTodayTab.tsx`, `AdminSupportHistoryTab.tsx`), incluindo histórico somente leitura de acessos e alterações do suporte técnico.
+3. **Parte 3 — CMS & Participação Cidadã 100% no PostgreSQL:**
+   - 14 novas tabelas CMS/participação (`src/db/schema.ts` + `src/db/cmsRepository.ts`) e rotas `/api/cms/*` + `/api/public/*` em `server.ts`. O login local publica e gerencia todo o portal sem depender de Google/Firebase.
+4. **Parte 4 — Identidade Própria, Recuperação de Senha & Biblioteca de Arquivos:**
+   - Sessões revogáveis (`user_sessions`), troca de senha (`/api/auth/change-password`), recuperação de senha com token único de 30 min (`/api/auth/forgot-password`, `/api/auth/reset-password`, `src/lib/mailer.ts` com SMTP opcional + link temporário gerado pelo suporte).
+   - Biblioteca de Fotos e PDFs (`AdminMediaLibraryTab.tsx`, tabela `media_files`) com armazenamento persistente por `siteId`, validação por magic bytes, lixeira e restauração.
+5. **Parte 5 — Painel Self-Service Simples ("Hoje" + Linguagem Comum):**
+   - Tela inicial **Hoje** com 3 cartões de tarefa (*Publicar notícia*, *Atualizar obra*, *Responder participação*), caixa única de pendências, formulários curtos com foto, ajuda de 1 minuto, avisos informativos de conteúdo parado (30+ dias), tipografia maior e barra do editor visual simplificada.
+6. **Parte 6 — Tempo Real Próprio (SSE), Remoção Final do Firebase & Backup:**
+   - Atualizações ao vivo via Server-Sent Events (`GET /api/events` + `src/lib/liveEvents.ts`) com fallback de polling leve.
+   - Removidos `firebase`, `firebase-admin`, `@firebase/eslint-plugin-security-rules`, `src/lib/firebase.ts`, `src/lib/firebase-admin.ts`, `firebase-applet-config.json`, `firebase-blueprint.json`, `firestore.rules` e `security_spec.md`.
+   - `backup.sh` atualizado com verificação de integridade (`.tar.gz` + SQL) e modo `--verify` para validar cópia externa off-site (`PORTAL_RCLONE_REMOTE`).
+
+

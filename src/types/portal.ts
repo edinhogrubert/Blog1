@@ -1,5 +1,3 @@
-import type { Timestamp } from 'firebase/firestore';
-
 export type ArticleCategory =
   | 'Infraestrutura'
   | 'Saúde'
@@ -9,8 +7,11 @@ export type ArticleCategory =
   | 'Segurança'
   | 'Meio Ambiente';
 
+export type ArticleStatus = 'published' | 'draft';
+
 export interface Article {
   id: string;
+  siteId?: number;
   title: string;
   subtitle: string;
   category: ArticleCategory;
@@ -20,9 +21,11 @@ export interface Article {
   readTimeMinutes: number;
   imageUrl?: string;
   featured: boolean;
+  status?: ArticleStatus;
   body: string;
   publishedAt: string;
-  createdAt?: Timestamp | string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export type ProposalAxis =
@@ -36,6 +39,7 @@ export type ProposalStatus = 'Em Tramitação' | 'Aprovado' | 'Em Execução' | 
 
 export interface Proposal {
   id: string;
+  siteId?: number;
   code: string;
   title: string;
   axis: ProposalAxis;
@@ -43,7 +47,8 @@ export interface Proposal {
   municipalityScope: string;
   summary: string;
   impactMetric: string;
-  createdAt?: Timestamp | string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export type AmendmentArea =
@@ -58,6 +63,7 @@ export type AmendmentStatus = 'Empenhada' | 'Em Execução' | 'Liquidada' | 'Pag
 
 export interface Amendment {
   id: string;
+  siteId?: number;
   number: string;
   title: string;
   municipality: string;
@@ -67,7 +73,8 @@ export interface Amendment {
   paidValue: number;
   status: AmendmentStatus;
   federalSourceCode?: string;
-  createdAt?: Timestamp | string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export type InterventionType =
@@ -82,6 +89,7 @@ export type WorkStatus = 'Em Execução' | 'Licitação' | 'Concluída' | 'Plane
 
 export interface PublicWork {
   id: string;
+  siteId?: number;
   title: string;
   municipality: string;
   neighborhood: string;
@@ -93,9 +101,11 @@ export interface PublicWork {
   contractor?: string;
   expectedCompletion?: string;
   description: string;
+  imageUrl?: string;
   lat: number;
   lng: number;
-  createdAt?: Timestamp | string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export type DocumentCategory =
@@ -107,17 +117,20 @@ export type DocumentCategory =
 
 export interface PublicDocument {
   id: string;
+  siteId?: number;
   code: string;
   title: string;
   category: DocumentCategory;
   year: number;
   summary: string;
   fileUrl?: string;
-  createdAt?: Timestamp | string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface MediaItem {
   id: string;
+  siteId?: number;
   kind: 'photo' | 'video';
   title: string;
   municipality: string;
@@ -129,11 +142,26 @@ export interface MediaItem {
   quote?: string;
   mediaUrl: string;
   duration?: string;
-  createdAt?: Timestamp | string;
+  createdAt?: string;
+}
+
+export interface MediaFileRecord {
+  id: number;
+  siteId: number;
+  filename: string;
+  originalName: string;
+  mimeType: string;
+  sizeBytes: number;
+  kind: 'image' | 'document';
+  url: string;
+  uploadedBy: string;
+  deletedAt: string | null;
+  createdAt: string;
 }
 
 export interface Municipality {
   id: string;
+  siteId?: number;
   name: string;
   state: string;
   ibgeCode: string;
@@ -144,23 +172,25 @@ export interface Municipality {
 
 export interface ServiceAlert {
   id: string;
+  siteId?: number;
   title: string;
   municipality: string;
   severity: 'Informativo' | 'Atenção' | 'Urgente';
   category: 'Defesa Civil e Chuvas' | 'Trânsito e Obras' | 'Saúde Pública' | 'Audiência Pública';
   message: string;
   active: boolean;
-  createdAt?: Timestamp | string;
+  createdAt?: string;
 }
 
 export interface CommentItem {
   id: string;
+  siteId?: number;
   targetId: string;
   targetType: 'article' | 'proposal';
   authorName: string;
   municipality: string;
   content: string;
-  createdAt?: Timestamp | string;
+  createdAt?: string;
 }
 
 export type SatisfactionArea =
@@ -172,11 +202,12 @@ export type SatisfactionArea =
 
 export interface SatisfactionRating {
   id: string;
+  siteId?: number;
   area: SatisfactionArea;
   municipality: string;
   score: number;
   feedback?: string;
-  createdAt?: Timestamp | string;
+  createdAt?: string;
 }
 
 export type RequestCategory =
@@ -191,6 +222,7 @@ export type RequestStatus = 'recebido' | 'em_analise' | 'encaminhado' | 'em_exec
 
 export interface CitizenRequest {
   id: string;
+  siteId?: number;
   protocolCode: string;
   citizenName?: string;
   citizenContact?: string;
@@ -202,47 +234,74 @@ export interface CitizenRequest {
   status: RequestStatus;
   assignedDepartment?: string;
   managerNotes?: string;
-  createdAt?: Timestamp | string;
-  updatedAt?: Timestamp | string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface NewsletterEdition {
   id: string;
+  siteId?: number;
   editionNumber: number;
   subject: string;
   highlights: string;
   recipientCount: number;
   sentByEmail: string;
-  createdAt?: Timestamp | string;
+  createdAt?: string;
 }
 
 export interface NewsletterSubscriber {
   id: string;
+  siteId?: number;
   name: string;
   email: string;
   municipality: string;
   active: boolean;
-  createdAt?: Timestamp | string;
+  createdAt?: string;
 }
 
 export interface ContactMessage {
   id: string;
+  siteId?: number;
   senderName: string;
   senderEmail: string;
   municipality: string;
   subject: string;
   message: string;
   status: 'novo' | 'respondido';
-  createdAt?: Timestamp | string;
+  createdAt?: string;
 }
 
 export interface EngagementEvent {
   id: string;
-  eventType: 'article_view' | 'social_share' | 'document_view' | 'search_query';
+  eventType: 'article_view' | 'social_share' | 'document_view' | 'search_query' | 'proposal_view';
   targetId: string;
   channel?: string;
   municipality?: string;
-  createdAt?: Timestamp | string;
+  createdAt?: string;
+}
+
+export type AdminLevel = 'provider_admin' | 'client_admin' | 'content_editor';
+
+export interface ClientRecord {
+  id: number;
+  slug: string;
+  name: string;
+  contactName: string;
+  contactEmail: string;
+  plan: string;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface SiteRecord {
+  id: number;
+  clientId: number;
+  slug: string;
+  primaryDomain: string;
+  title: string;
+  description: string;
+  active: boolean;
+  createdAt: string;
 }
 
 export interface UserProfile {
@@ -250,9 +309,43 @@ export interface UserProfile {
   email: string;
   displayName: string;
   role: 'admin' | 'gestor' | 'cidadao';
+  adminLevel?: AdminLevel;
+  siteId?: number;
+  allowedSiteIds?: number[];
   municipality?: string;
-  createdAt?: Timestamp | string;
-  updatedAt?: Timestamp | string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface SessionRecord {
+  id: number;
+  email: string;
+  displayName: string;
+  adminLevel: string;
+  siteId: number;
+  userAgent: string;
+  ipAddress: string;
+  expiresAt: string;
+  lastSeenAt: string;
+  createdAt: string;
+  isCurrent?: boolean;
+}
+
+export interface AuditLogRecord {
+  id: number;
+  siteId: number;
+  clientId: number | null;
+  actorEmail: string;
+  actorRole: string;
+  actorType: 'provider_technical' | 'client_admin' | 'content_editor' | 'system';
+  action: string;
+  resourceType: string;
+  target: string;
+  reason: string;
+  details: string;
+  beforeJson?: string;
+  afterJson?: string;
+  createdAt: string;
 }
 
 export interface SiteAppearanceSettings {
@@ -262,7 +355,7 @@ export interface SiteAppearanceSettings {
   heroBadgeOpacity: number;
   headerOpacity: number;
   mediaOverlayOpacity: number;
-  updatedAt?: Timestamp | string;
+  updatedAt?: string;
 }
 
 export type PortalPage = 'inicio' | 'jornal' | 'palestras' | 'obras' | 'sobre' | 'participar';

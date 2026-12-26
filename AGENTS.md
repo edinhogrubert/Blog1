@@ -67,25 +67,26 @@ Quando o dono do portal pedir algo como *"mude o `foto_capa_walter`"*, *"altere 
 
 ## 4. Invariantes Arquiteturais (Crítico)
 
-1. **Dual Auth & Persistência (VM PostgreSQL + Cloud Firestore)**:
-   - Na VM de produção (`https://walterheck.duckdns.org`), a autenticação principal é local via PostgreSQL + `scrypt` (`/api/auth/local/login`), com token HMAC Bearer mantido em memória no `App.tsx` (`localToken`, `localUser`).
-   - O visual builder (`portal_settings.key = 'visual_builder'`) e a aparência (`portal_settings.key = 'site_appearance'`) são persistidos no PostgreSQL e têm precedência sobre defaults do Firestore (`pgVisualConfig ?? fsVisualConfig ?? DEFAULT_VISUAL_BUILDER_CONFIG`). **Nunca remova essa precedência**, senão o Firestore vazio sobrescreve edições salvas na VM.
-   - Em `AdminDashboardModal.tsx`, os listeners staff do Firestore (`subscribeStaffCollection`) só devem rodar quando `userProfile` (Firebase Auth) existir, evitando erros `permission-denied` em sessões locais da VM.
+1. **100% PostgreSQL (Zero Firebase) + Multi-Cliente com `siteId`**:
+   - Toda a autenticação, sessões revogáveis (`user_sessions`), recuperação de senha (`password_reset_tokens`), CMS (notícias, obras, propostas, emendas, documentos, alertas, boletins, protocolos, comentários, avaliações, contatos), biblioteca de mídia (`media_files`), configurações visuais (`site_settings`), revisões (`portal_setting_revisions`) e auditoria (`security_audit_logs`) vivem exclusivamente no **PostgreSQL** (`src/db/schema.ts`).
+   - **Isolamento por `siteId`**: toda rota administrativa/CMS deriva e valida `req.actor.siteId` no backend (`src/middleware/auth.ts`). Um cliente (`client_admin` / `content_editor`) nunca acessa dados ou rotas de outro site nem do Painel Técnico (`provider_admin`).
+   - **Sessão persistente**: cookie `HttpOnly` (`blog1_session`) + fallback Bearer, sobrevivendo a recarregamentos (F5), com proteção CSRF (`Origin`/`X-Requested-With`) e revogação individual.
+   - **Tempo real próprio**: `GET /api/events` (SSE filtrado por `siteId`) com fallback de polling leve.
 2. **Resolução de Caminhos no Docker (`server.ts`)**:
    - Em dev roda `tsx server.ts` (`__dirname = /app`). Em produção Docker roda `node dist-server/server.mjs` (`__dirname = /app/dist-server`).
    - Mantenha a lógica `appRoot` em `server.ts` para resolver `dist/`, `public/` e `public/assets/uploads`.
 3. **Domínio Principal vs. Subdomínios de Blogs**:
    - O portal principal responde exclusivamente em `walterheck.duckdns.org` no Caddy (`/etc/caddy/Caddyfile`).
    - Todos os subdomínios (`*.walterheck.duckdns.org`) ficam livres para blogs ou outros sites/apps via `/etc/caddy/sites.d/*.caddy` e `add-subdomain.sh`. **Nunca volte o Caddyfile para wildcard `*.walterheck.duckdns.org` apontando tudo para a porta 3000.**
-   - No Cofre de Contas (`local_credentials`), o campo `municipality` armazena o escopo de blog/subdomínios (`Site Principal`, um ou vários subdomínios separados por vírgula, ou `Site Principal + Todos os Subdomínios`).
 4. **Google Maps Platform (`src/components/PublicWorksMapSection.tsx`)**:
    - Usa `@vis.gl/react-google-maps` com `AdvancedMarker`, `Pin`, `InfoWindow`, `mapId="DEMO_MAP_ID"`, `language="pt-BR"`, `region="BR"`.
    - Não substituir por iframe nem remover o tratamento de cota `gmp-quota-exceeded` em `src/main.tsx` e `src/App.tsx`.
-5. **Deploy Plug & Play (`deploy.sh`)**:
+5. **Deploy Plug & Play (`deploy.sh`) & Backup 3-2-1 (`backup.sh`)**:
    - Deve continuar 100% não-interativo (zero prompts com `curl | sudo bash`), idempotente por checkpoints (`/var/lib/portal-walter-heck-deploy.step`), com otimização de RAM para VM Oracle Micro 1 GB + 2 GB Swap e abertura de portas 80/443 antes da regra `REJECT` do `iptables`.
+   - `backup.sh` valida o `.tar.gz` + dump SQL e suporta `--verify` e envio off-site gratuito via `PORTAL_RCLONE_REMOTE`.
 6. **Segurança**:
    - **Nunca** commitar `.env`, senhas, hashes, `AUTH_SECRET`, `SQL_PASSWORD` ou chaves privadas em código ou documentação.
-   - Todas as rotas `/api/admin/*`, `/api/site-settings/*` (PUT) e `/api/media/upload` exigem `requireAuth` + `requireStaff`/`requireAdmin`.
+   - Todas as rotas `/api/cms/*` (escrita/staff), `/api/media/*`, `/api/site-settings/*` (PUT/POST/DELETE), `/api/client/audit`, `/api/provider/*` e `/api/admin/*` exigem `requireAuth` e verificação de papel (`requireStaff`, `requireClientAdminOrProvider` ou `requireProviderAdmin`).
 
 ---
 
