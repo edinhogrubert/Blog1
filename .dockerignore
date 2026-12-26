@@ -2,6 +2,7 @@
 # CONTROLE DE VERSAO E SANDBOX
 # ==========================================
 .git
+.github
 .gitignore
 .dockerignore
 .aistudio

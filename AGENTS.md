@@ -108,3 +108,35 @@ Após `git push origin main` no repositório `edinhogrubert/Blog1`, atualize a V
 ```bash
 curl -fsSL "https://raw.githubusercontent.com/edinhogrubert/Blog1/main/deploy.sh?t=$(date +%s)" | sudo bash
 ```
+
+---
+
+## 6. Comunicação Entre IAs via GitHub Issues (Sem Sujar a `main`)
+
+Para orquestrar várias IAs (Muse, Gemini, Claude, etc.) **sem alterar a branch `main` e sem disparar avisos de importação no Google AI Studio**:
+
+- **Regra de ouro**: **nunca** commitar conversas, transcrições, planos temporários ou arquivos de handoff na `main` (já bloqueados no `.gitignore`).
+- **Canal oficial de ordens e retornos**: aba **Issues** do repositório `edinhogrubert/Blog1` — **1 Issue por tarefa**. O template fica pronto em `.github/ISSUE_TEMPLATE/tarefa-ia.md`.
+
+### Os 3 Rótulos (Labels)
+| Label | Cor sugerida | Quando usar |
+|---|---|---|
+| `ia:tarefa` | `#0284C7` (Azul Céu) | Ordem aprovada pelo Edson pronta para uma IA executar |
+| `ia:decisao` | `#D97706` (Âmbar) | Proposta, dúvida ou mudança que precisa do OK do Edson |
+| `ia:concluido` | `#15803D` (Verde Agro) | Entrega concluída e validada (pronta para fechar a Issue) |
+
+### Modelo Curto de Issue (Ordem ↔ Retorno)
+```markdown
+**IA responsável:** (ex.: Muse / Gemini / Claude)
+**Objetivo (1 frase):**
+**Arquivos/área permitidos:**
+**Restrições:** não alterar produção nem commitar segredos.
+**Critério de pronto:**
+```
+
+### Como cada IA deve responder
+1. Ler a Issue pelo link enviado pelo Edson.
+2. Responder direto nos **comentários da própria Issue** (resumo curto, arquivos alterados, testes feitos e link/hash do commit quando houver).
+3. Se precisar de aprovação do Edson antes de agir, trocar para `ia:decisao` e parar.
+4. Quando finalizar, marcar `ia:concluido` (nunca expor senhas, tokens, `.env` ou dados privados nos comentários).
+
