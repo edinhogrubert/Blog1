@@ -5,6 +5,13 @@
 .gitignore
 .dockerignore
 .aistudio
+.claude
+.cursor
+**/implementation_plan*.md
+**/*conversa*
+**/*CONVERSA*
+**/*.chat*
+**/*transcript*
 
 # ==========================================
 # DEPENDENCIAS E BUILDS LOCAIS

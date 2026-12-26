@@ -4,7 +4,7 @@ Portal editorial e cívico oficial de **Walter Luiz Heck** (Crissiumal/RS — Re
 
 - **Produção**: `https://walterheck.duckdns.org`
 - **Repositório**: `https://github.com/edinhogrubert/Blog1`
-- **Documentação Operacional**: veja [`AGENTS.md`](./AGENTS.md), [`HANDOFF.md`](./HANDOFF.md) e [`ALTERAR.md`](./ALTERAR.md)
+- **Documentação Operacional**: veja [`AGENTS.md`](./AGENTS.md)
 
 ---
 

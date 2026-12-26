@@ -15,9 +15,18 @@ node_modules/
 *.tsbuildinfo
 
 # ==========================================
-# AMBIENTES E ARQUIVOS TEMPORARIOS
+# AMBIENTES, CONVERSAS DE IA E TEMPORARIOS
 # ==========================================
 .aistudio/
+.claude/
+.cursor/
+HANDOFF.md
+ALTERAR.md
+implementation_plan*.md
+*conversa*
+*CONVERSA*
+*.chat*
+*transcript*
 .DS_Store
 Thumbs.db
 *.log
