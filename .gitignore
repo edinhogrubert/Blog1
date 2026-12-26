@@ -1,8 +1,50 @@
+# ==========================================
+# DEPENDENCIAS
+# ==========================================
 node_modules/
+
+# ==========================================
+# BUILDS E ARQUIVOS GERADOS
+# ==========================================
 build/
 dist/
+dist-server/
 coverage/
+.vite/
+*.tsbuildinfo
+
+# ==========================================
+# AMBIENTES E ARQUIVOS TEMPORARIOS
+# ==========================================
+.aistudio/
 .DS_Store
+Thumbs.db
 *.log
+
+# O projeto utiliza npm; nao versionar lockfiles de outros gerenciadores.
+bun.lock
+bun.lockb
+
+# ==========================================
+# VARIAVEIS DE AMBIENTE
+# Nunca versionar credenciais reais.
+# Preservar os modelos publicos e sem segredos.
+# ==========================================
 .env*
 !.env.example
+!.env.vps.example
+
+# ==========================================
+# DADOS LOCAIS E VOLUMES DA VPS
+# As barras iniciais limitam as regras a raiz do repositorio.
+# ==========================================
+/data/
+/uploads/
+/backups/
+
+# ==========================================
+# UPLOADS DE USUARIOS
+# Preservar apenas o marcador da pasta, se existir.
+# ==========================================
+public/assets/uploads/*
+!public/assets/uploads/.gitkeep
