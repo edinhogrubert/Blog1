@@ -378,8 +378,8 @@ async function startServer() {
       const role: 'admin' | 'gestor' = req.body?.role === 'admin' ? 'admin' : 'gestor';
       const municipality =
         typeof req.body?.municipality === 'string' && req.body.municipality.trim()
-          ? req.body.municipality.trim()
-          : 'Crissiumal';
+          ? req.body.municipality.trim().slice(0, 500)
+          : 'Site Principal';
 
       if (!EMAIL_REGEX.test(email)) {
         res.status(400).json({ error: 'Informe um e-mail válido.' });

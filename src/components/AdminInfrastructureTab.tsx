@@ -46,13 +46,12 @@ interface AuditLogRecord {
 }
 
 interface AdminInfrastructureTabProps {
-  municipalities: string[];
+  municipalities?: string[];
   localToken: string | null;
   onFeedback: (msg: string) => void;
 }
 
 export function AdminInfrastructureTab({
-  municipalities,
   localToken,
   onFeedback,
 }: AdminInfrastructureTabProps) {
@@ -69,7 +68,8 @@ export function AdminInfrastructureTab({
   const [credName, setCredName] = useState('');
   const [credPassword, setCredPassword] = useState('');
   const [credRole, setCredRole] = useState<'admin' | 'gestor'>('gestor');
-  const [credMun, setCredMun] = useState(municipalities[0] || 'Crissiumal');
+  const [credAllSubdomains, setCredAllSubdomains] = useState(false);
+  const [credSelectedScopes, setCredSelectedScopes] = useState<string[]>(['Site Principal']);
   const [savingCred, setSavingCred] = useState(false);
 
   // New subdomain form
@@ -79,7 +79,7 @@ export function AdminInfrastructureTab({
   const [subTargetType, setSubTargetType] = useState<'portal_page' | 'proxy_service' | 'redirect'>(
     'portal_page'
   );
-  const [subTargetValue, setSubTargetValue] = useState('palestras');
+  const [subTargetValue, setSubTargetValue] = useState('jornal');
   const [subAccent, setSubAccent] = useState<'sky' | 'agro'>('sky');
   const [savingSub, setSavingSub] = useState(false);
 
@@ -134,11 +134,29 @@ export function AdminInfrastructureTab({
     void loadAll();
   }, [loadAll]);
 
+  const toggleCredentialScope = (scopeValue: string) => {
+    setCredAllSubdomains(false);
+    setCredSelectedScopes((prev) => {
+      const exists = prev.includes(scopeValue);
+      if (exists) {
+        const next = prev.filter((item) => item !== scopeValue);
+        return next.length > 0 ? next : ['Site Principal'];
+      }
+      return [...prev, scopeValue];
+    });
+  };
+
   const handleSaveCredential = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingCred(true);
     setErrorMsg('');
     try {
+      const scopePayload = credAllSubdomains
+        ? 'Site Principal + Todos os Subdomínios'
+        : credSelectedScopes.length > 0
+        ? credSelectedScopes.join(', ')
+        : 'Site Principal';
+
       const authHeader = await getAuthHeader();
       const res = await fetch('/api/admin/credentials', {
         method: 'POST',
@@ -151,7 +169,7 @@ export function AdminInfrastructureTab({
           displayName: credName,
           password: credPassword,
           role: credRole,
-          municipality: credMun,
+          municipality: scopePayload,
         }),
       });
       const data = (await res.json()) as { error?: string };
@@ -160,6 +178,8 @@ export function AdminInfrastructureTab({
       setCredEmail('');
       setCredName('');
       setCredPassword('');
+      setCredAllSubdomains(false);
+      setCredSelectedScopes(['Site Principal']);
       onFeedback('Conta e senha protegida (scrypt) salvas no PostgreSQL.');
       await loadAll();
     } catch (err) {
@@ -214,7 +234,7 @@ export function AdminInfrastructureTab({
       setSubSlug('');
       setSubTitle('');
       setSubDesc('');
-      onFeedback('Subdomínio registrado no PostgreSQL.');
+      onFeedback('Subdomínio de blog/site registrado no PostgreSQL.');
       await loadAll();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Falha ao cadastrar subdomínio.');
@@ -268,11 +288,12 @@ export function AdminInfrastructureTab({
     <div className="space-y-6">
       <div>
         <h3 className="text-xl font-display font-semibold text-[#10241D]">
-          Senhas Protegidas, Subdomínios &amp; Deploy de Produção
+          Senhas Protegidas, Subdomínios de Blogs &amp; Deploy de Produção
         </h3>
         <p className="text-xs text-[#436157] mt-1">
-          Gerencie contas com senha criptografada (scrypt no PostgreSQL), configure subdomínios de
-          expansão e utilize os scripts automatizados de VPS com Docker, PostgreSQL 16 e Caddy HTTPS.
+          Gerencie contas com senha criptografada (scrypt no PostgreSQL), organize subdomínios para
+          blogs ou novos sites na mesma VM e utilize os scripts automatizados com Docker, PostgreSQL
+          16 e Caddy HTTPS.
         </p>
       </div>
 
@@ -291,66 +312,118 @@ export function AdminInfrastructureTab({
               Cofre de Contas &amp; Senhas (PostgreSQL + scrypt)
             </h4>
             <p className="text-[11px] text-[#436157]">
-              Senhas nunca são salvas em texto puro: cada conta recebe salt aleatório único e hash
-              criptográfico scrypt.
+              Defina contas de acesso ao portal principal ou a subdomínios de blogs. Senhas recebem
+              salt aleatório único e hash criptográfico scrypt.
             </p>
           </div>
         </div>
 
-        <form onSubmit={handleSaveCredential} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-          <input
-            type="text"
-            required
-            minLength={2}
-            placeholder="Nome do gestor"
-            value={credName}
-            onChange={(e) => setCredName(e.target.value)}
-            className="bg-[#F7FBF9] border border-[#CBE2DE] px-3 py-2 text-xs"
-          />
-          <input
-            type="email"
-            required
-            placeholder="E-mail institucional"
-            value={credEmail}
-            onChange={(e) => setCredEmail(e.target.value)}
-            className="bg-[#F7FBF9] border border-[#CBE2DE] px-3 py-2 text-xs"
-          />
-          <input
-            type="password"
-            required
-            minLength={8}
-            placeholder="Senha forte (mín. 8 caracteres)"
-            value={credPassword}
-            onChange={(e) => setCredPassword(e.target.value)}
-            className="bg-[#F7FBF9] border border-[#CBE2DE] px-3 py-2 text-xs"
-          />
-          <select
-            value={credRole}
-            onChange={(e) => setCredRole(e.target.value as 'admin' | 'gestor')}
-            className="bg-[#F7FBF9] border border-[#CBE2DE] px-3 py-2 text-xs"
-          >
-            <option value="gestor">Perfil: Gestor Municipal</option>
-            <option value="admin">Perfil: Administrador Principal</option>
-          </select>
-          <select
-            value={credMun}
-            onChange={(e) => setCredMun(e.target.value)}
-            className="bg-[#F7FBF9] border border-[#CBE2DE] px-3 py-2 text-xs"
-          >
-            {municipalities.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-          </select>
-          <button
-            type="submit"
-            disabled={savingCred}
-            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-[#15803D] hover:bg-[#166534] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            {savingCred ? 'Salvando...' : 'Criar / Atualizar Senha'}
-          </button>
+        <form onSubmit={handleSaveCredential} className="space-y-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
+            <input
+              type="text"
+              required
+              minLength={2}
+              placeholder="Nome do usuário / autor"
+              value={credName}
+              onChange={(e) => setCredName(e.target.value)}
+              className="bg-[#F7FBF9] border border-[#CBE2DE] px-3 py-2 text-xs"
+            />
+            <input
+              type="email"
+              required
+              placeholder="E-mail de acesso"
+              value={credEmail}
+              onChange={(e) => setCredEmail(e.target.value)}
+              className="bg-[#F7FBF9] border border-[#CBE2DE] px-3 py-2 text-xs"
+            />
+            <input
+              type="password"
+              required
+              minLength={8}
+              placeholder="Senha forte (mín. 8 caracteres)"
+              value={credPassword}
+              onChange={(e) => setCredPassword(e.target.value)}
+              className="bg-[#F7FBF9] border border-[#CBE2DE] px-3 py-2 text-xs"
+            />
+            <select
+              aria-label="Perfil de permissão"
+              value={credRole}
+              onChange={(e) => setCredRole(e.target.value as 'admin' | 'gestor')}
+              className="bg-[#F7FBF9] border border-[#CBE2DE] px-3 py-2 text-xs"
+            >
+              <option value="gestor">Perfil: Editor / Gestor do Blog</option>
+              <option value="admin">Perfil: Administrador Principal</option>
+            </select>
+          </div>
+
+          <div className="bg-[#F7FBF9] border border-[#CBE2DE] p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-[#10241D]">
+                Escopo de Acesso (marque o site principal, um ou vários subdomínios de blogs):
+              </span>
+              <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#0284C7] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={credAllSubdomains}
+                  onChange={(e) => setCredAllSubdomains(e.target.checked)}
+                  className="accent-[#0284C7]"
+                />
+                Acesso global (Site Principal + Todos os Subdomínios)
+              </label>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <label
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] border cursor-pointer ${
+                  credAllSubdomains || credSelectedScopes.includes('Site Principal')
+                    ? 'bg-[#F0FDF4] border-[#15803D] text-[#14532D] font-semibold'
+                    : 'bg-white border-[#CBE2DE] text-[#436157]'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={credAllSubdomains || credSelectedScopes.includes('Site Principal')}
+                  onChange={() => toggleCredentialScope('Site Principal')}
+                  className="accent-[#15803D]"
+                />
+                Site Principal ({baseDomain})
+              </label>
+
+              {subdomains.map((sub) => {
+                const checked = credAllSubdomains || credSelectedScopes.includes(sub.hostname);
+                return (
+                  <label
+                    key={sub.id}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] border cursor-pointer font-mono-tabular ${
+                      checked
+                        ? 'bg-[#F0F9FF] border-[#0284C7] text-[#0C4A6E] font-semibold'
+                        : 'bg-white border-[#CBE2DE] text-[#436157]'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleCredentialScope(sub.hostname)}
+                      className="accent-[#0284C7]"
+                    />
+                    {sub.hostname}
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              disabled={savingCred}
+              className="inline-flex items-center justify-center gap-1.5 px-5 py-2 bg-[#15803D] hover:bg-[#166534] text-white text-xs font-semibold cursor-pointer disabled:opacity-50"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              {savingCred ? 'Salvando...' : 'Criar / Atualizar Senha'}
+            </button>
+          </div>
         </form>
 
         <div className="divide-y divide-[#CBE2DE] border border-[#CBE2DE]">
@@ -361,48 +434,68 @@ export function AdminInfrastructureTab({
               Nenhuma conta local cadastrada ainda. Use o formulário acima para criar a primeira senha.
             </p>
           ) : (
-            credentials.map((cred) => (
-              <div
-                key={cred.id}
-                className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
-              >
-                <div>
-                  <p className="font-semibold text-[#10241D]">
-                    {cred.displayName}{' '}
-                    <span className="font-normal text-[#436157]">({cred.email})</span>
-                  </p>
-                  <p className="text-[11px] text-[#436157]">
-                    Perfil: <strong className="uppercase">{cred.role}</strong> · {cred.municipality}
-                    {cred.lastLoginAt
-                      ? ` · Último acesso: ${new Date(cred.lastLoginAt).toLocaleString('pt-BR')}`
-                      : ' · Nunca acessou'}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleDeleteCredential(cred.id)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 border border-[#FECACA] text-[#9A3412] hover:bg-[#FEF2F2] text-[11px] font-semibold cursor-pointer"
+            credentials.map((cred) => {
+              const scopeItems = cred.municipality
+                .split(',')
+                .map((s) => s.trim())
+                .filter(Boolean);
+              return (
+                <div
+                  key={cred.id}
+                  className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
                 >
-                  <Trash2 className="w-3 h-3" />
-                  Revogar
-                </button>
-              </div>
-            ))
+                  <div className="space-y-1">
+                    <p className="font-semibold text-[#10241D]">
+                      {cred.displayName}{' '}
+                      <span className="font-normal text-[#436157]">({cred.email})</span>
+                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#436157]">
+                      <span>
+                        Perfil: <strong className="uppercase">{cred.role}</strong>
+                      </span>
+                      <span>·</span>
+                      {scopeItems.map((sc) => (
+                        <span
+                          key={sc}
+                          className="px-1.5 py-0.5 bg-[#F0F9FF] border border-[#BAE6FD] text-[#0369A1] font-mono-tabular text-[10px]"
+                        >
+                          {sc}
+                        </span>
+                      ))}
+                      <span>
+                        {cred.lastLoginAt
+                          ? `· Último acesso: ${new Date(cred.lastLoginAt).toLocaleString('pt-BR')}`
+                          : '· Nunca acessou'}
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteCredential(cred.id)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 border border-[#FECACA] text-[#9A3412] hover:bg-[#FEF2F2] text-[11px] font-semibold cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    Revogar
+                  </button>
+                </div>
+              );
+            })
           )}
         </div>
       </div>
 
-      {/* 2. Multi-Subdomain Registry & Expansion */}
+      {/* 2. Multi-Subdomain Registry & Expansion for Blogs/Sites */}
       <div className="bg-white border border-[#CBE2DE] p-5 space-y-4">
         <div className="flex items-center justify-between flex-wrap gap-2 border-b border-[#CBE2DE] pb-3">
           <div className="flex items-center gap-2">
             <Globe className="w-4 h-4 text-[#0284C7]" />
             <div>
               <h4 className="text-sm font-display font-semibold text-[#10241D]">
-                Subdomínios &amp; Expansão Modular
+                Subdomínios de Blogs &amp; Novos Sites
               </h4>
               <p className="text-[11px] text-[#436157]">
-                Domínio base detectado: <strong className="font-mono-tabular">{baseDomain}</strong>
+                Domínio base: <strong className="font-mono-tabular">{baseDomain}</strong> — cadastre
+                subdomínios para blogs temáticos ou outros apps hospedados na mesma VM.
               </p>
             </div>
           </div>
@@ -412,7 +505,7 @@ export function AdminInfrastructureTab({
           <input
             type="text"
             required
-            placeholder="Subdomínio (ex.: eventos, agro, radio)"
+            placeholder="Subdomínio do blog (ex.: blog, noticias, muse)"
             value={subSlug}
             onChange={(e) => setSubSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
             className="bg-[#F7FBF9] border border-[#CBE2DE] px-3 py-2 text-xs font-mono-tabular"
@@ -420,7 +513,7 @@ export function AdminInfrastructureTab({
           <input
             type="text"
             required
-            placeholder="Título do ambiente"
+            placeholder="Título do blog ou site"
             value={subTitle}
             onChange={(e) => setSubTitle(e.target.value)}
             className="bg-[#F7FBF9] border border-[#CBE2DE] px-3 py-2 text-xs"
@@ -432,7 +525,7 @@ export function AdminInfrastructureTab({
               setSubTargetType(next);
               setSubTargetValue(
                 next === 'portal_page'
-                  ? 'palestras'
+                  ? 'jornal'
                   : next === 'proxy_service'
                   ? 'http://127.0.0.1:4001'
                   : 'https://'
@@ -440,8 +533,8 @@ export function AdminInfrastructureTab({
             }}
             className="bg-[#F7FBF9] border border-[#CBE2DE] px-3 py-2 text-xs"
           >
-            <option value="portal_page">Abrir página do portal</option>
-            <option value="proxy_service">Outro app / container (Caddy Proxy)</option>
+            <option value="portal_page">Seção / Blog interno do portal</option>
+            <option value="proxy_service">Outro blog / app na VM (Caddy Proxy)</option>
             <option value="redirect">Redirecionamento externo (HTTPS)</option>
           </select>
 
@@ -451,12 +544,12 @@ export function AdminInfrastructureTab({
               onChange={(e) => setSubTargetValue(e.target.value)}
               className="bg-[#F7FBF9] border border-[#CBE2DE] px-3 py-2 text-xs"
             >
-              <option value="inicio">Página: Início</option>
-              <option value="jornal">Página: Jornal &amp; Mídia</option>
-              <option value="palestras">Página: Palestras &amp; Livro</option>
-              <option value="obras">Página: Mapa de Obras</option>
-              <option value="sobre">Página: Sobre &amp; Acervo</option>
-              <option value="participar">Página: Participação &amp; Protocolo</option>
+              <option value="jornal">Blog / Jornal &amp; Mídia</option>
+              <option value="inicio">Capa Principal</option>
+              <option value="palestras">Palestras &amp; Livro</option>
+              <option value="obras">Mapa de Obras</option>
+              <option value="sobre">Sobre &amp; Acervo</option>
+              <option value="participar">Participação &amp; Protocolo</option>
             </select>
           ) : (
             <input
@@ -465,7 +558,7 @@ export function AdminInfrastructureTab({
               placeholder={
                 subTargetType === 'proxy_service'
                   ? 'Ex.: http://127.0.0.1:4001'
-                  : 'Ex.: https://outro-site.com.br'
+                  : 'Ex.: https://outro-blog.com.br'
               }
               value={subTargetValue}
               onChange={(e) => setSubTargetValue(e.target.value)}
@@ -475,7 +568,7 @@ export function AdminInfrastructureTab({
 
           <input
             type="text"
-            placeholder="Descrição curta"
+            placeholder="Descrição curta do blog"
             value={subDesc}
             onChange={(e) => setSubDesc(e.target.value)}
             className="bg-[#F7FBF9] border border-[#CBE2DE] px-3 py-2 text-xs"
@@ -586,14 +679,14 @@ export function AdminInfrastructureTab({
             <div className="flex items-center justify-between">
               <span className="font-semibold text-[#7DD3FC] inline-flex items-center gap-1.5">
                 <Globe className="w-3.5 h-3.5" />
-                2. Adicionar Novo Subdomínio na VM
+                2. Adicionar Outro Blog / Site em Subdomínio
               </span>
               <button
                 type="button"
                 onClick={() =>
                   copyCommand(
                     'sub',
-                    'sudo bash add-subdomain.sh eventos.walterheck.duckdns.org 127.0.0.1:3000'
+                    'sudo bash add-subdomain.sh blog.walterheck.duckdns.org 127.0.0.1:4001'
                   )
                 }
                 className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#0284C7] text-white text-[11px] cursor-pointer"
@@ -603,11 +696,11 @@ export function AdminInfrastructureTab({
               </button>
             </div>
             <pre className="font-mono-tabular text-[11px] text-[#A7F3D0] overflow-x-auto">
-              sudo bash add-subdomain.sh eventos.walterheck.duckdns.org 127.0.0.1:3000
+              sudo bash add-subdomain.sh blog.walterheck.duckdns.org 127.0.0.1:4001
             </pre>
             <p className="text-[11px] text-[#94A3B8]">
               No DuckDNS, qualquer *.walterheck.duckdns.org já aponta para 146.181.63.191. O script
-              cria o arquivo em /etc/caddy/sites.d/ e ativa SSL sem derrubar o portal.
+              cria o arquivo em /etc/caddy/sites.d/ e ativa SSL sem derrubar o portal principal.
             </p>
           </div>
         </div>

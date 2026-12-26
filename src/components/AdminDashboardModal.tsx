@@ -285,13 +285,19 @@ export function AdminDashboardModal({
 
   const scopedRequests = useMemo(() => {
     return citizenRequests.filter((r) => {
-      if (isGestor && !isAdmin && effectiveUser?.municipality && r.municipality !== effectiveUser.municipality) {
+      if (
+        isGestor &&
+        !isAdmin &&
+        effectiveUser?.municipality &&
+        municipalities.includes(effectiveUser.municipality) &&
+        r.municipality !== effectiveUser.municipality
+      ) {
         return false;
       }
       if (reqFilterStatus !== 'todos' && r.status !== reqFilterStatus) return false;
       return true;
     });
-  }, [citizenRequests, isGestor, isAdmin, effectiveUser, reqFilterStatus]);
+  }, [citizenRequests, isGestor, isAdmin, effectiveUser, municipalities, reqFilterStatus]);
 
   if (!open) return null;
 
