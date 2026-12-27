@@ -9,12 +9,14 @@ interface CustomPageSectionProps {
   page: PortalPage;
   section: PageSectionItem;
   onNavigatePage: (page: PortalPage) => void;
+  mediaSide?: 'left' | 'right';
 }
 
 export function CustomPageSection({
   page,
   section,
   onNavigatePage,
+  mediaSide = 'left',
 }: CustomPageSectionProps) {
   const { isEditMode, updateCustomSection } = useVisualEditor();
   const [slideIndex, setSlideIndex] = useState(0);
@@ -34,34 +36,43 @@ export function CustomPageSection({
     }));
   };
 
-  // Template 1: 1 Image + 2 Texts (Editorial Spotlight)
+  // Template 1: Alternating Editorial Row (Chapéu, Título, Foto, Texto e Botão opcional)
   if (section.customType === 'image_two_texts') {
     const imgAlias = `foto_${section.alias}`;
     const titleAlias = `titulo_${section.alias}`;
-    const text1Alias = `texto1_${section.alias}`;
-    const text2Alias = `texto2_${section.alias}`;
+    const textAlias = `texto1_${section.alias}`;
+    const isRight = mediaSide === 'right';
+    const hasButton = Boolean(data.ctaLabel && data.ctaLabel.trim().length > 0);
 
     return (
-      <section className={`py-12 border-b border-[#CBE2DE] ${toneBg}`}>
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="bg-white border border-[#CBE2DE] grid grid-cols-1 lg:grid-cols-12 items-stretch">
-            <div className="lg:col-span-5 relative aspect-[4/3] lg:aspect-auto lg:min-h-[340px] overflow-hidden bg-[#F0F9FF] border-b lg:border-b-0 lg:border-r border-[#CBE2DE]">
+      <section className={`py-6 sm:py-8 border-b border-[#CBE2DE] ${toneBg}`}>
+        <div className="max-w-7xl mx-auto px-4 sm:px-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-7 items-center">
+            <div
+              className={`lg:col-span-5 relative aspect-[4/3] w-full overflow-hidden bg-[#F0F9FF] border border-[#CBE2DE] ${
+                isRight ? 'lg:order-2' : 'lg:order-1'
+              }`}
+            >
               <EditableImage
                 alias={imgAlias}
-                label={`Imagem de ${section.alias}`}
+                label={`Foto de ${section.alias}`}
                 src={data.imageUrl || SENATOR_PORTRAIT_URL}
                 alt={data.imageAlt || data.title || 'Imagem editorial'}
-                className="w-full h-full object-cover object-center"
+                className="w-full h-full object-cover object-top"
                 onCustomChange={(newUrl) => patchData({ imageUrl: newUrl })}
               />
             </div>
 
-            <div className="lg:col-span-7 p-6 sm:p-8 flex flex-col justify-between gap-5 text-[#10241D]">
-              <div className="space-y-3.5">
+            <div
+              className={`lg:col-span-7 flex flex-col justify-center gap-3 text-[#10241D] ${
+                isRight ? 'lg:order-1' : 'lg:order-2'
+              }`}
+            >
+              <div className="space-y-2.5">
                 <EditableText
                   alias={`chapeu_${section.alias}`}
-                  defaultText="Destaque Regional"
-                  value={data.eyebrow || 'Destaque Regional'}
+                  defaultText="Chapéu"
+                  value={data.eyebrow || 'Chapéu'}
                   as="p"
                   className="text-xs uppercase tracking-widest font-semibold text-[#0284C7]"
                   onCustomChange={(val) => patchData({ eyebrow: val })}
@@ -71,40 +82,81 @@ export function CustomPageSection({
                   defaultText="Título da Seção"
                   value={data.title || 'Título da Seção'}
                   as="h2"
-                  className="text-2xl sm:text-3xl font-display font-semibold text-[#10241D] leading-snug"
+                  className="text-2xl sm:text-4xl font-display font-semibold text-[#10241D] leading-tight"
                   onCustomChange={(val) => patchData({ title: val })}
                 />
                 <EditableText
-                  alias={text1Alias}
-                  defaultText="Primeiro bloco de texto."
-                  value={data.textPrimary || 'Primeiro bloco de texto.'}
+                  alias={textAlias}
+                  defaultText="Escreva aqui o texto deste bloco."
+                  value={data.textPrimary || 'Escreva aqui o texto deste bloco.'}
                   as="p"
                   multiline
-                  className="text-sm sm:text-base text-[#436157] leading-relaxed"
+                  className="text-[15px] text-[#10241D] leading-relaxed whitespace-pre-line"
                   onCustomChange={(val) => patchData({ textPrimary: val })}
-                />
-                <EditableText
-                  alias={text2Alias}
-                  defaultText="Segundo bloco de texto."
-                  value={data.textSecondary || 'Segundo bloco de texto.'}
-                  as="p"
-                  multiline
-                  className="text-sm text-[#436157] leading-relaxed pt-2 border-t border-[#CBE2DE]"
-                  onCustomChange={(val) => patchData({ textSecondary: val })}
                 />
               </div>
 
-              {data.ctaLabel && (
-                <EditableSubBlock alias={`botao_${section.alias}`} label="Botão de ação">
-                  <button
-                    type="button"
-                    onClick={() => onNavigatePage(data.ctaPage || 'palestras')}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#15803D] hover:bg-[#166534] text-white text-xs sm:text-sm font-semibold cursor-pointer"
-                  >
-                    {data.ctaLabel}
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
-                </EditableSubBlock>
+              {hasButton && (
+                <div className="pt-2">
+                  <EditableSubBlock alias={`botao_${section.alias}`} label="Botão de link">
+                    <button
+                      type="button"
+                      onClick={() => onNavigatePage(data.ctaPage || 'participar')}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs sm:text-sm font-semibold cursor-pointer transition-colors"
+                    >
+                      {data.ctaLabel}
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
+                  </EditableSubBlock>
+                </div>
+              )}
+
+              {isEditMode && (
+                <div className="pt-3 border-t border-dashed border-[#0284C7]/40 flex flex-wrap items-center gap-2 text-xs">
+                  {hasButton ? (
+                    <>
+                      <input
+                        type="text"
+                        value={data.ctaLabel || ''}
+                        onChange={(e) => patchData({ ctaLabel: e.target.value })}
+                        placeholder="Texto do botão"
+                        aria-label="Texto do botão"
+                        className="bg-white border border-[#CBE2DE] px-2.5 py-1 text-xs"
+                      />
+                      <select
+                        value={data.ctaPage || 'participar'}
+                        onChange={(e) =>
+                          patchData({ ctaPage: e.target.value as PortalPage })
+                        }
+                        aria-label="Página de destino do botão"
+                        className="bg-white border border-[#CBE2DE] px-2.5 py-1 text-xs"
+                      >
+                        <option value="inicio">Início</option>
+                        <option value="palestras">Palestras</option>
+                        <option value="jornal">Notícias</option>
+                        <option value="participar">Contato</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => patchData({ ctaLabel: '' })}
+                        className="px-2.5 py-1 border border-[#FED7AA] text-[#9A3412] bg-white hover:bg-[#FFF7ED] cursor-pointer"
+                      >
+                        Remover botão
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        patchData({ ctaLabel: 'Saiba mais', ctaPage: 'participar' })
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-1 border border-[#BAE6FD] bg-[#F0F9FF] text-[#0369A1] font-medium cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      Adicionar botão (opcional)
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           </div>
@@ -145,8 +197,8 @@ export function CustomPageSection({
     };
 
     return (
-      <section className={`py-12 border-b border-[#CBE2DE] ${toneBg}`}>
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+      <section className={`py-6 sm:py-8 border-b border-[#CBE2DE] ${toneBg}`}>
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-4">
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-4 border-b border-[#CBE2DE]">
             <div className="space-y-1">
               <EditableText
@@ -272,8 +324,8 @@ export function CustomPageSection({
   // Template 3: 2 Columns (Dual Photo + Text Cards)
   if (section.customType === 'two_columns') {
     return (
-      <section className={`py-12 border-b border-[#CBE2DE] ${toneBg}`}>
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-6">
+      <section className={`py-6 sm:py-8 border-b border-[#CBE2DE] ${toneBg}`}>
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-4">
           <div className="pb-4 border-b border-[#CBE2DE]">
             <EditableText
               alias={`chapeu_${section.alias}`}
@@ -361,8 +413,8 @@ export function CustomPageSection({
 
   // Template 4: Callout / Banner
   return (
-    <section className="py-10 bg-[#0F3D21] text-white border-b border-[#0284C7]">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+    <section className="py-6 sm:py-8 bg-[#0F3D21] text-white border-b border-[#0284C7]">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-2 max-w-2xl">
           <EditableText
             alias={`chapeu_${section.alias}`}

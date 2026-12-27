@@ -298,6 +298,7 @@ export const portalArticles = pgTable(
     readTimeMinutes: integer('read_time_minutes').notNull().default(3),
     imageUrl: text('image_url').notNull().default(''),
     featured: boolean('featured').notNull().default(false),
+    sortOrder: integer('sort_order').notNull().default(0),
     status: text('status').notNull().default('published'), // 'published' | 'draft'
     body: text('body').notNull(),
     publishedAt: text('published_at').notNull(),
@@ -307,7 +308,25 @@ export const portalArticles = pgTable(
   (table) => [
     uniqueIndex('portal_articles_site_slug_uniq').on(table.siteId, table.slugId),
     index('portal_articles_site_created_idx').on(table.siteId, table.createdAt),
+    index('portal_articles_site_order_idx').on(table.siteId, table.sortOrder),
   ]
+);
+
+export const portalMuralAds = pgTable(
+  'portal_mural_ads',
+  {
+    id: serial('id').primaryKey(),
+    siteId: integer('site_id').notNull().default(1),
+    title: text('title').notNull(),
+    description: text('description').notNull().default(''),
+    imageUrl: text('image_url').notNull().default(''),
+    linkUrl: text('link_url').notNull().default(''),
+    afterPosition: integer('after_position').notNull().default(5),
+    active: boolean('active').notNull().default(true),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull(),
+  },
+  (table) => [index('portal_mural_ads_site_pos_idx').on(table.siteId, table.afterPosition)]
 );
 
 export const portalProposals = pgTable(

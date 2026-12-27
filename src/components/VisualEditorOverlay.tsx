@@ -183,14 +183,8 @@ export function VisualEditorOverlay() {
           {
             alias: `texto1_${s.alias}`,
             kind: 'texto',
-            friendlyName: `Texto 1 (${s.label})`,
-            description: `Texto 1 da seção ${s.alias}`,
-          },
-          {
-            alias: `texto2_${s.alias}`,
-            kind: 'texto',
-            friendlyName: `Texto 2 (${s.label})`,
-            description: `Texto 2 da seção ${s.alias}`,
+            friendlyName: `Texto (${s.label})`,
+            description: `Texto da seção ${s.alias}`,
           }
         );
       } else if (s.customType === 'carousel' && s.data?.slides) {
@@ -811,8 +805,8 @@ export function VisualEditorOverlay() {
                 {
                   type: 'image_two_texts' as CustomSectionType,
                   icon: LayoutTemplate,
-                  title: '1 Foto + 2 Textos',
-                  desc: 'Foto destacada à esquerda com título e dois blocos de texto editáveis à direita.',
+                  title: 'Bloco com Foto (Alternado)',
+                  desc: 'Chapéu, título, foto (alterna esquerda/direita pela posição), texto e botão opcional.',
                 },
                 {
                   type: 'carousel' as CustomSectionType,

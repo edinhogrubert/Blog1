@@ -9,6 +9,7 @@ import type {
   MediaFileRecord,
   MediaItem,
   Municipality,
+  MuralAd,
   NewsletterEdition,
   NewsletterSubscriber,
   Proposal,
@@ -36,6 +37,7 @@ export interface PublicPortalBundle {
   comments: CommentItem[];
   ratings: SatisfactionRating[];
   newsletterEditions: NewsletterEdition[];
+  muralAds?: MuralAd[];
 }
 
 export interface StaffCmsBundle {
@@ -47,6 +49,7 @@ export interface StaffCmsBundle {
   documents: PublicDocument[];
   alerts: ServiceAlert[];
   newsletterEditions: NewsletterEdition[];
+  muralAds?: MuralAd[];
   citizenRequests: CitizenRequest[];
   contactMessages: ContactMessage[];
   subscribers: NewsletterSubscriber[];
@@ -319,21 +322,94 @@ export async function fetchStaffCmsBundle(): Promise<StaffCmsBundle> {
 }
 
 export async function createArticle(
-  data: Omit<Article, 'id' | 'createdAt' | 'updatedAt'>
-): Promise<void> {
-  await apiRequest('/api/cms/articles', {
+  data: Omit<Article, 'id' | 'createdAt' | 'updatedAt'> & { position?: number }
+): Promise<{ article?: { id?: number; slugId?: string; sortOrder?: number } }> {
+  return apiRequest('/api/cms/articles', {
     method: 'POST',
     body: JSON.stringify(data),
   });
 }
 
+export async function updateArticle(
+  idOrCode: string | number,
+  updates: Partial<{
+    title: string;
+    subtitle: string;
+    body: string;
+    imageUrl: string;
+    publishedAt: string;
+    status: 'published' | 'draft';
+    author: string;
+    category: string;
+    municipality: string;
+  }>
+): Promise<void> {
+  await apiRequest(`/api/cms/articles/${encodeURIComponent(String(idOrCode))}`, {
+    method: 'PATCH',
+    body: JSON.stringify(updates),
+  });
+}
+
+export async function moveArticlePosition(
+  idOrCode: string | number,
+  options: { position?: number; delta?: number }
+): Promise<{ position: number; postCode: number }> {
+  return apiRequest(`/api/cms/articles/${encodeURIComponent(String(idOrCode))}/position`, {
+    method: 'PATCH',
+    body: JSON.stringify(options),
+  });
+}
+
+export async function deleteArticle(idOrCode: string | number): Promise<void> {
+  await apiRequest(`/api/cms/articles/${encodeURIComponent(String(idOrCode))}`, {
+    method: 'DELETE',
+  });
+}
+
 export async function updateArticleStatus(
-  id: string,
+  id: string | number,
   status: 'published' | 'draft'
 ): Promise<void> {
-  await apiRequest(`/api/cms/articles/${encodeURIComponent(id)}/status`, {
+  await apiRequest(`/api/cms/articles/${encodeURIComponent(String(id))}/status`, {
     method: 'PATCH',
     body: JSON.stringify({ status }),
+  });
+}
+
+export async function createMuralAd(data: {
+  title: string;
+  description?: string;
+  imageUrl?: string;
+  linkUrl?: string;
+  afterPosition: number;
+  active?: boolean;
+}): Promise<void> {
+  await apiRequest('/api/cms/mural-ads', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+export async function updateMuralAd(
+  id: number,
+  updates: Partial<{
+    title: string;
+    description: string;
+    imageUrl: string;
+    linkUrl: string;
+    afterPosition: number;
+    active: boolean;
+  }>
+): Promise<void> {
+  await apiRequest(`/api/cms/mural-ads/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(updates),
+  });
+}
+
+export async function deleteMuralAd(id: number): Promise<void> {
+  await apiRequest(`/api/cms/mural-ads/${id}`, {
+    method: 'DELETE',
   });
 }
 

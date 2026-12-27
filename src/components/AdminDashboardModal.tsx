@@ -24,11 +24,9 @@ import {
   clampAppearanceSettings,
   DEFAULT_APPEARANCE_SETTINGS,
 } from '../lib/appearance';
-import { prepareImageForUpload } from '../lib/imageCompressor';
 import {
   buildApiHeaders,
   createAmendment,
-  createArticle,
   createProposal,
   createPublicDocument,
   createPublicWork,
@@ -38,15 +36,12 @@ import {
   publishNewsletterEdition,
   removeDocument,
   saveSiteAppearance,
-  updateArticleStatus,
   updateCitizenRequestStatus,
-  uploadMediaFileApi,
   type StaffCmsBundle,
 } from '../services/portalService';
 import type {
   AmendmentArea,
   AmendmentStatus,
-  ArticleCategory,
   DocumentCategory,
   InterventionType,
   ProposalAxis,
@@ -58,6 +53,7 @@ import type {
   WorkStatus,
 } from '../types/portal';
 import { AdminMediaLibraryTab } from './AdminMediaLibraryTab';
+import { AdminMuralPanel } from './AdminMuralPanel';
 import { AdminProviderTab } from './AdminProviderTab';
 import { AdminSupportHistoryTab } from './AdminSupportHistoryTab';
 import { AdminTodayTab } from './AdminTodayTab';
@@ -160,14 +156,6 @@ export function AdminDashboardModal({
   const [mySessions, setMySessions] = useState<SessionRecord[]>([]);
 
   // Content tab creation forms
-  const [artTitle, setArtTitle] = useState('');
-  const [artSubtitle, setArtSubtitle] = useState('');
-  const [artCategory, setArtCategory] = useState<ArticleCategory>('Comunidade');
-  const [artMunicipality, setArtMunicipality] = useState(municipalities[0] || 'Crissiumal');
-  const [artBody, setArtBody] = useState('');
-  const [artImageUrl, setArtImageUrl] = useState('');
-  const [artUploading, setArtUploading] = useState(false);
-
   const [workTitle, setWorkTitle] = useState('');
   const [workMunicipality, setWorkMunicipality] = useState(municipalities[0] || 'Crissiumal');
   const [workNeighborhood, setWorkNeighborhood] = useState('Centro');
@@ -895,194 +883,18 @@ export function AdminDashboardModal({
                 ))}
               </div>
 
-              {/* Articles CRUD */}
+              {/* Mural de Informações CRUD & Advertising */}
               {contentSection === 'articles' && (
-                <div className="space-y-4">
-                  <form
-                    onSubmit={async (e) => {
-                      e.preventDefault();
-                      try {
-                        await createArticle({
-                          title: artTitle.trim(),
-                          subtitle: artSubtitle.trim() || artBody.trim().slice(0, 120),
-                          category: artCategory,
-                          municipality: artMunicipality,
-                          neighborhood: 'Geral',
-                          author: currentUser.displayName,
-                          readTimeMinutes: 3,
-                          imageUrl: artImageUrl || undefined,
-                          featured: false,
-                          status: 'published',
-                          body: artBody.trim(),
-                          publishedAt: new Date().toISOString().slice(0, 10),
-                        });
-                        setArtTitle('');
-                        setArtSubtitle('');
-                        setArtBody('');
-                        setArtImageUrl('');
-                        await refreshStaffBundle();
-                        await onPortalDataChanged();
-                        notify('Notícia publicada!');
-                      } catch (err) {
-                        notify(err instanceof Error ? err.message : 'Erro ao publicar.');
-                      }
-                    }}
-                    className="bg-white border border-[#CBE2DE] p-4 space-y-3"
-                  >
-                    <h4 className="font-semibold text-[#10241D]">Nova notícia</h4>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      <input
-                        type="text"
-                        required
-                        placeholder="Título"
-                        value={artTitle}
-                        onChange={(e) => setArtTitle(e.target.value)}
-                        className="border border-[#CBE2DE] px-3 py-2 text-sm md:col-span-2"
-                      />
-                      <input
-                        type="text"
-                        placeholder="Subtítulo / resumo"
-                        value={artSubtitle}
-                        onChange={(e) => setArtSubtitle(e.target.value)}
-                        className="border border-[#CBE2DE] px-3 py-2 text-sm md:col-span-2"
-                      />
-                      <select
-                        value={artCategory}
-                        onChange={(e) => setArtCategory(e.target.value as ArticleCategory)}
-                        className="border border-[#CBE2DE] px-3 py-2 text-sm"
-                      >
-                        {[
-                          'Comunidade',
-                          'Infraestrutura',
-                          'Economia Local',
-                          'Saúde',
-                          'Educação',
-                          'Meio Ambiente',
-                          'Segurança',
-                        ].map((c) => (
-                          <option key={c} value={c}>
-                            {c}
-                          </option>
-                        ))}
-                      </select>
-                      <select
-                        value={artMunicipality}
-                        onChange={(e) => setArtMunicipality(e.target.value)}
-                        className="border border-[#CBE2DE] px-3 py-2 text-sm"
-                      >
-                        {municipalities.map((m) => (
-                          <option key={m} value={m}>
-                            {m}
-                          </option>
-                        ))}
-                      </select>
-                      <textarea
-                        rows={3}
-                        required
-                        placeholder="Texto da notícia"
-                        value={artBody}
-                        onChange={(e) => setArtBody(e.target.value)}
-                        className="border border-[#CBE2DE] px-3 py-2 text-sm md:col-span-2"
-                      />
-                      <div className="md:col-span-2 flex flex-wrap items-center gap-3">
-                        <label className="px-3.5 py-2 bg-[#0284C7] text-white text-xs font-semibold cursor-pointer">
-                          {artUploading ? 'Enviando foto...' : 'Anexar foto'}
-                          <input
-                            type="file"
-                            accept="image/*,.heic,.heif"
-                            disabled={artUploading}
-                            onChange={async (e) => {
-                              const file = e.target.files?.[0];
-                              if (!file) return;
-                              setArtUploading(true);
-                              try {
-                                const prep = await prepareImageForUpload(file);
-                                const up = await uploadMediaFileApi({
-                                  dataUrl: prep.dataUrl,
-                                  filename: prep.filename,
-                                });
-                                setArtImageUrl(up.url);
-                                notify('Foto anexada!');
-                              } catch (err) {
-                                notify(err instanceof Error ? err.message : 'Erro ao enviar foto.');
-                              } finally {
-                                setArtUploading(false);
-                                e.target.value = '';
-                              }
-                            }}
-                            className="hidden"
-                          />
-                        </label>
-                        {artImageUrl && (
-                          <span className="text-xs text-[#15803D] font-medium">Foto pronta</span>
-                        )}
-                        <button
-                          type="submit"
-                          className="ml-auto px-4 py-2 bg-[#15803D] text-white text-xs font-semibold cursor-pointer"
-                        >
-                          Publicar notícia
-                        </button>
-                      </div>
-                    </div>
-                  </form>
-
-                  <div className="bg-white border border-[#CBE2DE] divide-y divide-[#CBE2DE]">
-                    {(bundle?.articles || []).map((a) => (
-                      <div
-                        key={a.id}
-                        className="p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                      >
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span
-                              className={`text-[11px] font-bold px-2 py-0.5 ${
-                                a.status === 'draft'
-                                  ? 'bg-[#FFFBEB] text-[#B45309] border border-[#FDE68A]'
-                                  : 'bg-[#F0FDF4] text-[#15803D] border border-[#BBF7D0]'
-                              }`}
-                            >
-                              {a.status === 'draft' ? 'Rascunho' : 'Publicada'}
-                            </span>
-                            <span className="font-semibold text-[#10241D]">{a.title}</span>
-                          </div>
-                          <p className="text-xs text-[#436157] mt-0.5">
-                            {a.municipality} · {a.category} · {a.publishedAt}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await updateArticleStatus(
-                                a.id,
-                                a.status === 'draft' ? 'published' : 'draft'
-                              );
-                              await refreshStaffBundle();
-                              await onPortalDataChanged();
-                              notify('Situação da notícia atualizada.');
-                            }}
-                            className="px-2.5 py-1.5 border border-[#CBE2DE] text-xs font-semibold cursor-pointer"
-                          >
-                            {a.status === 'draft' ? 'Publicar' : 'Mover p/ rascunho'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await removeDocument('articles', a.id);
-                              await refreshStaffBundle();
-                              await onPortalDataChanged();
-                              notify('Notícia removida.');
-                            }}
-                            className="p-1.5 text-[#9A3412] hover:bg-[#FFF7ED] cursor-pointer"
-                            aria-label="Excluir notícia"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
+                <AdminMuralPanel
+                  articles={bundle?.articles || []}
+                  muralAds={bundle?.muralAds || []}
+                  authorName={currentUser.displayName}
+                  onRefresh={async () => {
+                    await refreshStaffBundle();
+                    await onPortalDataChanged();
+                  }}
+                  onFeedback={notify}
+                />
               )}
 
               {/* Works CRUD */}

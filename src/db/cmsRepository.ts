@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq } from 'drizzle-orm';
 import {
   INITIAL_ALERTS,
   INITIAL_AMENDMENTS,
@@ -20,6 +20,7 @@ import type {
   ContactMessage,
   MediaItem,
   Municipality,
+  MuralAd,
   NewsletterEdition,
   NewsletterSubscriber,
   Proposal,
@@ -40,6 +41,7 @@ import {
   portalContactMessages,
   portalMediaItems,
   portalMunicipalities,
+  portalMuralAds,
   portalNewsletterEditions,
   portalNewsletterSubscribers,
   portalProposals,
@@ -343,6 +345,7 @@ export async function getPublicPortalBundle(siteId: number, includeDraftArticles
     commentRows,
     ratingRows,
     editionRows,
+    adRows,
   ] = await Promise.all([
     db.select().from(portalMunicipalities).where(eq(portalMunicipalities.siteId, siteId)),
     includeDraftArticles
@@ -350,12 +353,12 @@ export async function getPublicPortalBundle(siteId: number, includeDraftArticles
           .select()
           .from(portalArticles)
           .where(eq(portalArticles.siteId, siteId))
-          .orderBy(desc(portalArticles.createdAt))
+          .orderBy(asc(portalArticles.sortOrder), desc(portalArticles.id))
       : db
           .select()
           .from(portalArticles)
           .where(and(eq(portalArticles.siteId, siteId), eq(portalArticles.status, 'published')))
-          .orderBy(desc(portalArticles.createdAt)),
+          .orderBy(asc(portalArticles.sortOrder), desc(portalArticles.id)),
     db
       .select()
       .from(portalProposals)
@@ -401,6 +404,17 @@ export async function getPublicPortalBundle(siteId: number, includeDraftArticles
       .from(portalNewsletterEditions)
       .where(eq(portalNewsletterEditions.siteId, siteId))
       .orderBy(desc(portalNewsletterEditions.createdAt)),
+    includeDraftArticles
+      ? db
+          .select()
+          .from(portalMuralAds)
+          .where(eq(portalMuralAds.siteId, siteId))
+          .orderBy(asc(portalMuralAds.afterPosition), asc(portalMuralAds.id))
+      : db
+          .select()
+          .from(portalMuralAds)
+          .where(and(eq(portalMuralAds.siteId, siteId), eq(portalMuralAds.active, true)))
+          .orderBy(asc(portalMuralAds.afterPosition), asc(portalMuralAds.id)),
   ]);
 
   const municipalities: Municipality[] = munRows.map((m) => ({
@@ -414,8 +428,10 @@ export async function getPublicPortalBundle(siteId: number, includeDraftArticles
     populationLabel: m.populationLabel || undefined,
   }));
 
-  const articles: Article[] = artRows.map((a) => ({
+  const articles: Article[] = artRows.map((a, idx) => ({
     id: a.slugId,
+    postCode: a.id,
+    sortOrder: a.sortOrder > 0 ? a.sortOrder : idx + 1,
     siteId: a.siteId,
     title: a.title,
     subtitle: a.subtitle,
@@ -558,6 +574,19 @@ export async function getPublicPortalBundle(siteId: number, includeDraftArticles
     createdAt: toIso(e.createdAt),
   }));
 
+  const muralAds: MuralAd[] = adRows.map((ad) => ({
+    id: ad.id,
+    siteId: ad.siteId,
+    title: ad.title,
+    description: ad.description,
+    imageUrl: ad.imageUrl || undefined,
+    linkUrl: ad.linkUrl || undefined,
+    afterPosition: ad.afterPosition,
+    active: ad.active,
+    createdAt: toIso(ad.createdAt),
+    updatedAt: toIso(ad.updatedAt),
+  }));
+
   return {
     municipalities,
     articles,
@@ -570,6 +599,7 @@ export async function getPublicPortalBundle(siteId: number, includeDraftArticles
     comments,
     ratings,
     newsletterEditions,
+    muralAds,
   };
 }
 
@@ -858,9 +888,46 @@ export async function markContactMessageRepliedPg(siteId: number, id: number) {
 // ============================================================================
 // STAFF CMS CRUD (STRICTLY SCOPED BY siteId)
 // ============================================================================
+async function findArticleRowByCodeOrSlug(siteId: number, identifier: string) {
+  const clean = identifier.trim();
+  if (/^\d+$/.test(clean)) {
+    const numericId = Number(clean);
+    const [byId] = await db
+      .select()
+      .from(portalArticles)
+      .where(and(eq(portalArticles.siteId, siteId), eq(portalArticles.id, numericId)))
+      .limit(1);
+    if (byId) return byId;
+  }
+  const [bySlug] = await db
+    .select()
+    .from(portalArticles)
+    .where(and(eq(portalArticles.siteId, siteId), eq(portalArticles.slugId, clean)))
+    .limit(1);
+  return bySlug ?? null;
+}
+
+async function normalizeArticleOrderPg(siteId: number, orderedIds?: number[]) {
+  let ids = orderedIds;
+  if (!ids) {
+    const rows = await db
+      .select({ id: portalArticles.id })
+      .from(portalArticles)
+      .where(eq(portalArticles.siteId, siteId))
+      .orderBy(asc(portalArticles.sortOrder), desc(portalArticles.id));
+    ids = rows.map((r) => r.id);
+  }
+  for (let i = 0; i < ids.length; i++) {
+    await db
+      .update(portalArticles)
+      .set({ sortOrder: i + 1 })
+      .where(and(eq(portalArticles.siteId, siteId), eq(portalArticles.id, ids[i])));
+  }
+}
+
 export async function createArticlePg(
   siteId: number,
-  data: Omit<Article, 'id' | 'createdAt' | 'updatedAt'>
+  data: Omit<Article, 'id' | 'createdAt' | 'updatedAt'> & { position?: number }
 ) {
   const slugId = `art-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
   const [row] = await db
@@ -873,35 +940,221 @@ export async function createArticlePg(
       category: data.category || 'Comunidade',
       municipality: data.municipality || 'Crissiumal',
       neighborhood: (data.neighborhood || 'Geral').trim().slice(0, 80),
-      author: (data.author || 'Equipe do Portal').trim().slice(0, 100),
+      author: (data.author || 'Walter Luiz Heck').trim().slice(0, 100),
       readTimeMinutes: Math.max(1, Math.min(30, Math.round(data.readTimeMinutes || 3))),
       imageUrl: (data.imageUrl || '').trim().slice(0, 500),
       featured: Boolean(data.featured),
+      sortOrder: 0,
       status: data.status === 'draft' ? 'draft' : 'published',
       body: data.body.trim().slice(0, 20000),
       publishedAt: data.publishedAt || new Date().toISOString().slice(0, 10),
     })
     .returning();
-  return row;
+
+  const targetPos =
+    typeof data.position === 'number' && Number.isFinite(data.position) && data.position > 0
+      ? Math.round(data.position)
+      : 1;
+  const existing = await db
+    .select({ id: portalArticles.id })
+    .from(portalArticles)
+    .where(eq(portalArticles.siteId, siteId))
+    .orderBy(asc(portalArticles.sortOrder), desc(portalArticles.id));
+  const idsWithoutNew = existing.map((r) => r.id).filter((id) => id !== row.id);
+  const clampedIdx = Math.max(0, Math.min(idsWithoutNew.length, targetPos - 1));
+  idsWithoutNew.splice(clampedIdx, 0, row.id);
+  await normalizeArticleOrderPg(siteId, idsWithoutNew);
+
+  return { ...row, sortOrder: clampedIdx + 1 };
 }
 
-export async function updateArticleStatusPg(
+export async function updateArticlePg(
   siteId: number,
-  slugId: string,
-  status: 'published' | 'draft'
+  identifier: string,
+  updates: Partial<{
+    title: string;
+    subtitle: string;
+    body: string;
+    imageUrl: string;
+    publishedAt: string;
+    status: 'published' | 'draft';
+    author: string;
+    category: string;
+    municipality: string;
+  }>
 ) {
+  const existing = await findArticleRowByCodeOrSlug(siteId, identifier);
+  if (!existing) return null;
+
+  const patch: Record<string, unknown> = { updatedAt: new Date() };
+  if (typeof updates.title === 'string' && updates.title.trim().length >= 3) {
+    patch['title'] = updates.title.trim().slice(0, 180);
+  }
+  if (typeof updates.subtitle === 'string') {
+    patch['subtitle'] = updates.subtitle.trim().slice(0, 300);
+  }
+  if (typeof updates.body === 'string' && updates.body.trim().length >= 3) {
+    patch['body'] = updates.body.trim().slice(0, 20000);
+  }
+  if (typeof updates.imageUrl === 'string') {
+    patch['imageUrl'] = updates.imageUrl.trim().slice(0, 500);
+  }
+  if (typeof updates.publishedAt === 'string' && updates.publishedAt.trim()) {
+    patch['publishedAt'] = updates.publishedAt.trim().slice(0, 20);
+  }
+  if (updates.status === 'draft' || updates.status === 'published') {
+    patch['status'] = updates.status;
+  }
+  if (typeof updates.author === 'string' && updates.author.trim()) {
+    patch['author'] = updates.author.trim().slice(0, 100);
+  }
+  if (typeof updates.category === 'string' && updates.category.trim()) {
+    patch['category'] = updates.category.trim().slice(0, 60);
+  }
+  if (typeof updates.municipality === 'string' && updates.municipality.trim()) {
+    patch['municipality'] = updates.municipality.trim().slice(0, 80);
+  }
+
   const [row] = await db
     .update(portalArticles)
-    .set({ status, updatedAt: new Date() })
-    .where(and(eq(portalArticles.siteId, siteId), eq(portalArticles.slugId, slugId)))
+    .set(patch)
+    .where(and(eq(portalArticles.siteId, siteId), eq(portalArticles.id, existing.id)))
     .returning();
   return row ?? null;
 }
 
-export async function deleteArticlePg(siteId: number, slugId: string) {
+export async function moveArticleToPositionPg(
+  siteId: number,
+  identifier: string,
+  options: { position?: number; delta?: number }
+) {
+  const existing = await findArticleRowByCodeOrSlug(siteId, identifier);
+  if (!existing) return null;
+
+  const rows = await db
+    .select({ id: portalArticles.id })
+    .from(portalArticles)
+    .where(eq(portalArticles.siteId, siteId))
+    .orderBy(asc(portalArticles.sortOrder), desc(portalArticles.id));
+
+  const orderedIds = rows.map((r) => r.id);
+  const currentIdx = orderedIds.indexOf(existing.id);
+  if (currentIdx === -1) return null;
+
+  let nextIdx = currentIdx;
+  if (typeof options.position === 'number' && Number.isFinite(options.position)) {
+    nextIdx = Math.max(0, Math.min(orderedIds.length - 1, Math.round(options.position) - 1));
+  } else if (typeof options.delta === 'number' && Number.isFinite(options.delta)) {
+    nextIdx = Math.max(0, Math.min(orderedIds.length - 1, currentIdx + Math.round(options.delta)));
+  }
+
+  orderedIds.splice(currentIdx, 1);
+  orderedIds.splice(nextIdx, 0, existing.id);
+  await normalizeArticleOrderPg(siteId, orderedIds);
+
+  return { article: { ...existing, sortOrder: nextIdx + 1 }, position: nextIdx + 1 };
+}
+
+export async function updateArticleStatusPg(
+  siteId: number,
+  identifier: string,
+  status: 'published' | 'draft'
+) {
+  const existing = await findArticleRowByCodeOrSlug(siteId, identifier);
+  if (!existing) return null;
+  const [row] = await db
+    .update(portalArticles)
+    .set({ status, updatedAt: new Date() })
+    .where(and(eq(portalArticles.siteId, siteId), eq(portalArticles.id, existing.id)))
+    .returning();
+  return row ?? null;
+}
+
+export async function deleteArticlePg(siteId: number, identifier: string) {
+  const existing = await findArticleRowByCodeOrSlug(siteId, identifier);
+  if (!existing) return null;
   const [row] = await db
     .delete(portalArticles)
-    .where(and(eq(portalArticles.siteId, siteId), eq(portalArticles.slugId, slugId)))
+    .where(and(eq(portalArticles.siteId, siteId), eq(portalArticles.id, existing.id)))
+    .returning();
+  if (row) {
+    await normalizeArticleOrderPg(siteId);
+  }
+  return row ?? null;
+}
+
+// ============================================================================
+// MURAL SIDEBAR ADVERTISING CRUD (STRICTLY SCOPED BY siteId)
+// ============================================================================
+export async function createMuralAdPg(
+  siteId: number,
+  data: {
+    title: string;
+    description?: string;
+    imageUrl?: string;
+    linkUrl?: string;
+    afterPosition?: number;
+    active?: boolean;
+  }
+) {
+  const [row] = await db
+    .insert(portalMuralAds)
+    .values({
+      siteId,
+      title: data.title.trim().slice(0, 120),
+      description: (data.description || '').trim().slice(0, 320),
+      imageUrl: (data.imageUrl || '').trim().slice(0, 500),
+      linkUrl: (data.linkUrl || '').trim().slice(0, 500),
+      afterPosition: Math.max(1, Math.min(200, Math.round(data.afterPosition || 5))),
+      active: data.active !== false,
+    })
+    .returning();
+  return row;
+}
+
+export async function updateMuralAdPg(
+  siteId: number,
+  id: number,
+  updates: Partial<{
+    title: string;
+    description: string;
+    imageUrl: string;
+    linkUrl: string;
+    afterPosition: number;
+    active: boolean;
+  }>
+) {
+  const patch: Record<string, unknown> = { updatedAt: new Date() };
+  if (typeof updates.title === 'string' && updates.title.trim().length >= 2) {
+    patch['title'] = updates.title.trim().slice(0, 120);
+  }
+  if (typeof updates.description === 'string') {
+    patch['description'] = updates.description.trim().slice(0, 320);
+  }
+  if (typeof updates.imageUrl === 'string') {
+    patch['imageUrl'] = updates.imageUrl.trim().slice(0, 500);
+  }
+  if (typeof updates.linkUrl === 'string') {
+    patch['linkUrl'] = updates.linkUrl.trim().slice(0, 500);
+  }
+  if (typeof updates.afterPosition === 'number' && Number.isFinite(updates.afterPosition)) {
+    patch['afterPosition'] = Math.max(1, Math.min(200, Math.round(updates.afterPosition)));
+  }
+  if (typeof updates.active === 'boolean') {
+    patch['active'] = updates.active;
+  }
+  const [row] = await db
+    .update(portalMuralAds)
+    .set(patch)
+    .where(and(eq(portalMuralAds.siteId, siteId), eq(portalMuralAds.id, id)))
+    .returning();
+  return row ?? null;
+}
+
+export async function deleteMuralAdPg(siteId: number, id: number) {
+  const [row] = await db
+    .delete(portalMuralAds)
+    .where(and(eq(portalMuralAds.siteId, siteId), eq(portalMuralAds.id, id)))
     .returning();
   return row ?? null;
 }

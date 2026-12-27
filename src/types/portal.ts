@@ -11,6 +11,8 @@ export type ArticleStatus = 'published' | 'draft';
 
 export interface Article {
   id: string;
+  postCode?: number;
+  sortOrder?: number;
   siteId?: number;
   title: string;
   subtitle: string;
@@ -24,6 +26,19 @@ export interface Article {
   status?: ArticleStatus;
   body: string;
   publishedAt: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface MuralAd {
+  id: number;
+  siteId?: number;
+  title: string;
+  description: string;
+  imageUrl?: string;
+  linkUrl?: string;
+  afterPosition: number;
+  active: boolean;
   createdAt?: string;
   updatedAt?: string;
 }

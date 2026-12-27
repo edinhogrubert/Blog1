@@ -1,15 +1,11 @@
 import {
-  ArrowLeft,
   ArrowRight,
-  BookOpen,
   Check,
-  ClipboardCheck,
   Eye,
-  MapPin,
+  Image as ImageIcon,
   Menu,
   MessageSquare,
   Monitor,
-  Newspaper,
   Pencil,
   Plus,
   RotateCcw,
@@ -17,7 +13,6 @@ import {
   Smartphone,
   Sparkles,
   Trash2,
-  UserCheck,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
@@ -46,13 +41,13 @@ import {
   INITIAL_ARTICLES,
   INITIAL_COMMENTS,
   INITIAL_DOCUMENTS,
-  INITIAL_MEDIA_ITEMS,
   INITIAL_MUNICIPALITIES,
   INITIAL_NEWSLETTER_EDITIONS,
   INITIAL_PROPOSALS,
   INITIAL_PUBLIC_WORKS,
-  INITIAL_RATINGS,
   SENATOR_PORTRAIT_URL,
+  SPEAKER_RADIO_PHOTO_URL,
+  SPEAKER_SIGNING_PHOTO_URL,
 } from './data/seedData';
 import {
   clampAppearanceSettings,
@@ -73,15 +68,14 @@ import type {
   Amendment,
   Article,
   CommentItem,
-  MediaItem,
   Municipality,
+  MuralAd,
   NewsletterEdition,
   PageSectionItem,
   PortalPage,
   Proposal,
   PublicDocument,
   PublicWork,
-  SatisfactionRating,
   ServiceAlert,
   SiteAppearanceSettings,
   UserProfile,
@@ -90,35 +84,33 @@ import type {
 
 const PAGE_ITEMS: Array<{ id: PortalPage; label: string; shortLabel: string }> = [
   { id: 'inicio', label: 'Início', shortLabel: 'Início' },
-  { id: 'jornal', label: 'Jornal & Mídia', shortLabel: 'Jornal' },
-  { id: 'palestras', label: 'Palestras, Livro & Recursos', shortLabel: 'Palestras & Coop' },
-  { id: 'obras', label: 'Mapa de Obras', shortLabel: 'Mapa de Obras' },
-  { id: 'sobre', label: 'Sobre & Acervo', shortLabel: 'Sobre & Docs' },
-  { id: 'participar', label: 'Participação & Protocolo', shortLabel: 'Participar' },
+  { id: 'palestras', label: 'Palestras', shortLabel: 'Palestras' },
+  { id: 'jornal', label: 'Notícias', shortLabel: 'Notícias' },
+  { id: 'participar', label: 'Contato', shortLabel: 'Contato' },
 ];
 
 function resolvePageFromHash(hash: string): PortalPage {
   const clean = hash.replace(/^#/, '').toLowerCase();
   switch (clean) {
     case 'jornal':
+    case 'noticias':
     case 'galeria-midia':
       return 'jornal';
     case 'palestras':
     case 'propostas-emendas':
     case 'transparencia':
       return 'palestras';
+    case 'participar':
+    case 'contato':
+    case 'participacao-cidada':
+    case 'contato-gabinete':
+    case 'newsletter':
+      return 'participar';
     case 'obras':
     case 'mapa-obras':
-      return 'obras';
     case 'sobre':
     case 'sobre-gabinete':
     case 'documentos-publicos':
-    case 'contato-gabinete':
-      return 'sobre';
-    case 'participar':
-    case 'participacao-cidada':
-    case 'newsletter':
-      return 'participar';
     default:
       return 'inicio';
   }
@@ -127,14 +119,13 @@ function resolvePageFromHash(hash: string): PortalPage {
 export default function App() {
   const [municipalities, setMunicipalities] = useState<Municipality[]>(INITIAL_MUNICIPALITIES);
   const [articles, setArticles] = useState<Article[]>(INITIAL_ARTICLES);
+  const [muralAds, setMuralAds] = useState<MuralAd[]>([]);
   const [proposals, setProposals] = useState<Proposal[]>(INITIAL_PROPOSALS);
   const [amendments, setAmendments] = useState<Amendment[]>(INITIAL_AMENDMENTS);
   const [works, setWorks] = useState<PublicWork[]>(INITIAL_PUBLIC_WORKS);
   const [documents, setDocuments] = useState<PublicDocument[]>(INITIAL_DOCUMENTS);
-  const [mediaItems, setMediaItems] = useState<MediaItem[]>(INITIAL_MEDIA_ITEMS);
   const [alerts, setAlerts] = useState<ServiceAlert[]>(INITIAL_ALERTS);
   const [comments, setComments] = useState<CommentItem[]>(INITIAL_COMMENTS);
-  const [ratings, setRatings] = useState<SatisfactionRating[]>(INITIAL_RATINGS);
   const [newsletterEditions, setNewsletterEditions] = useState<NewsletterEdition[]>(
     INITIAL_NEWSLETTER_EDITIONS
   );
@@ -327,14 +318,13 @@ export default function App() {
       const bundle = await fetchPublicPortalBundle(activeSiteId);
       if (bundle.municipalities.length > 0) setMunicipalities(bundle.municipalities);
       setArticles(bundle.articles);
+      setMuralAds(bundle.muralAds || []);
       setProposals(bundle.proposals);
       setAmendments(bundle.amendments);
       setWorks(bundle.works);
       setDocuments(bundle.documents);
-      if (bundle.mediaItems.length > 0) setMediaItems(bundle.mediaItems);
       setAlerts(bundle.alerts);
       setComments(bundle.comments);
-      setRatings(bundle.ratings);
       setNewsletterEditions(bundle.newsletterEditions);
     } catch {
       // Keep seed data fallback if database is unreachable
@@ -398,8 +388,6 @@ export default function App() {
     ? comments.filter((c) => c.targetId === selectedProposal.id)
     : [];
 
-  const totalAmendmentsAllocated = amendments.reduce((acc, a) => acc + a.allocatedValue, 0);
-  const currentPageMeta = PAGE_ITEMS.find((p) => p.id === activePage) || PAGE_ITEMS[0];
   const savedAppearance = pgAppearance ?? DEFAULT_APPEARANCE_SETTINGS;
   const liveVisualConfig = pgVisualConfig ?? DEFAULT_VISUAL_BUILDER_CONFIG;
   const savedVisualConfig =
@@ -704,7 +692,6 @@ export default function App() {
         <PortalAppShell
           activePage={activePage}
           openPage={openPage}
-          currentPageMeta={currentPageMeta}
           effectiveAppearance={effectiveAppearance}
           savedAppearance={savedAppearance}
           setPreviewAppearance={setPreviewAppearance}
@@ -713,16 +700,14 @@ export default function App() {
           selectedMunicipality={selectedMunicipality}
           setSelectedMunicipality={setSelectedMunicipality}
           articles={articles}
+          muralAds={muralAds}
           proposals={proposals}
           amendments={amendments}
           works={works}
           documents={documents}
-          mediaItems={mediaItems}
           alerts={alerts}
           comments={comments}
-          ratings={ratings}
           newsletterEditions={newsletterEditions}
-          totalAmendmentsAllocated={totalAmendmentsAllocated}
           selectedArticle={selectedArticle}
           setSelectedArticle={setSelectedArticle}
           selectedProposal={selectedProposal}
@@ -772,7 +757,6 @@ export default function App() {
 interface PortalAppShellProps {
   activePage: PortalPage;
   openPage: (page: PortalPage) => void;
-  currentPageMeta: { id: PortalPage; label: string; shortLabel: string };
   effectiveAppearance: SiteAppearanceSettings;
   savedAppearance: SiteAppearanceSettings;
   setPreviewAppearance: (val: SiteAppearanceSettings | null) => void;
@@ -781,16 +765,14 @@ interface PortalAppShellProps {
   selectedMunicipality: string;
   setSelectedMunicipality: (m: string) => void;
   articles: Article[];
+  muralAds: MuralAd[];
   proposals: Proposal[];
   amendments: Amendment[];
   works: PublicWork[];
   documents: PublicDocument[];
-  mediaItems: MediaItem[];
   alerts: ServiceAlert[];
   comments: CommentItem[];
-  ratings: SatisfactionRating[];
   newsletterEditions: NewsletterEdition[];
-  totalAmendmentsAllocated: number;
   selectedArticle: Article | null;
   setSelectedArticle: (a: Article | null) => void;
   selectedProposal: Proposal | null;
@@ -834,7 +816,6 @@ interface PortalAppShellProps {
 function PortalAppShell({
   activePage,
   openPage,
-  currentPageMeta,
   effectiveAppearance,
   savedAppearance,
   setPreviewAppearance,
@@ -843,16 +824,14 @@ function PortalAppShell({
   selectedMunicipality,
   setSelectedMunicipality,
   articles,
+  muralAds,
   proposals,
   amendments,
   works,
   documents,
-  mediaItems,
   alerts,
   comments,
-  ratings,
   newsletterEditions,
-  totalAmendmentsAllocated,
   selectedArticle,
   setSelectedArticle,
   selectedProposal,
@@ -964,7 +943,7 @@ function PortalAppShell({
                         onClick={() => openPage('participar')}
                         className="inline-flex items-center justify-center gap-2 px-5 py-3 bg-[#15803D] text-white text-sm font-semibold hover:bg-[#166534] border border-white/30 transition-colors whitespace-nowrap shadow-sm cursor-pointer"
                       >
-                        Convidar Palestra ou Demanda
+                        Convidar para Palestra
                         <ArrowRight className="w-4 h-4" />
                       </button>
                       <button
@@ -974,7 +953,7 @@ function PortalAppShell({
                           effectiveAppearance.heroBadgeOpacity
                         )} backdrop-blur-xs text-sm font-semibold text-white hover:bg-[#0C4A6E]/80 transition-colors whitespace-nowrap cursor-pointer`}
                       >
-                        Palestras &amp; Cooperativismo
+                        Conhecer Palestras
                       </button>
                     </div>
                   </EditableSubBlock>
@@ -1001,61 +980,97 @@ function PortalAppShell({
       case 'home_highlights_kpi':
         return (
           <section className="bg-white border-b border-[#CBE2DE]">
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-              <EditableSubBlock alias="cards_conceitos_inicio" label="3 Cards de Conceitos">
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  {proposals.slice(0, 3).map((p) => (
+            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-16">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
+                <div className="lg:col-span-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-4">
+                  <div className="relative border border-[#CBE2DE] bg-[#F0F9FF] overflow-hidden aspect-[16/10]">
+                    <EditableImage
+                      alias="foto_sobre_radio"
+                      label="Foto em Emissora de Rádio (Sobre)"
+                      src={SPEAKER_RADIO_PHOTO_URL}
+                      alt="Walter Luiz Heck em entrevista de rádio sobre gestão municipal e desenvolvimento regional"
+                      className="w-full h-full object-cover object-top"
+                    />
+                  </div>
+                  <div className="relative border border-[#CBE2DE] bg-[#F0F9FF] overflow-hidden aspect-[4/3]">
+                    <EditableImage
+                      alias="foto_sobre_assinatura"
+                      label="Registro Histórico em Crissiumal (Sobre)"
+                      src={SPEAKER_SIGNING_PHOTO_URL}
+                      alt="Walter Luiz Heck durante mandato municipal em Crissiumal/RS"
+                      className="w-full h-full object-cover object-top"
+                    />
+                  </div>
+                </div>
+
+                <div className="lg:col-span-7 flex flex-col justify-between gap-6">
+                  <div>
+                    <p className="text-xs uppercase tracking-widest text-[#0284C7] font-semibold mb-2">
+                      Quem é · Crissiumal – RS
+                    </p>
+                    <EditableText
+                      alias="titulo_sobre"
+                      defaultText="Trajetória de gestão, campo e diálogo com as comunidades"
+                      as="h2"
+                      className="text-2xl sm:text-4xl font-display font-semibold text-[#10241D] mb-4"
+                    />
+                    <div className="space-y-4 text-[15px] text-[#10241D] leading-relaxed max-w-prose">
+                      <p>
+                        Técnico em Agropecuária ligado a Crissiumal, no noroeste do Rio Grande do
+                        Sul, Walter Luiz Heck foi vice-prefeito (1997–2000) e exerceu três mandatos
+                        como prefeito do município (2001–2004, 2005–2008 e 2013–2015).
+                      </p>
+                      <p>
+                        Palestrante há mais de duas décadas — com mais de mil palestras em diversos
+                        estados, inclusive junto a cooperativas como o Sicredi —, reúne no livro em
+                        finalização <em>“Por que minha cidade encolheu”</em> as lições de sua
+                        palestra <em>“O que realmente faz uma cidade prosperar?”</em>. Também atua
+                        como assessor parlamentar do deputado federal Danrlei de Deus Hinterholz na
+                        Região Celeiro.
+                      </p>
+                    </div>
+                  </div>
+
+                  <dl className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-6 border-t border-[#CBE2DE] text-xs">
+                    <div>
+                      <dt className="text-[#436157]">Experiência Municipal</dt>
+                      <dd className="text-sm font-semibold text-[#10241D] mt-1">
+                        3x Prefeito de Crissiumal (RS)
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[#436157]">Palestras &amp; Eventos</dt>
+                      <dd className="text-sm font-semibold text-[#0284C7] mt-1">
+                        +1.000 palestras realizadas
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-[#436157]">Livro em Finalização</dt>
+                      <dd className="text-sm font-semibold text-[#15803D] mt-1">
+                        “Por que minha cidade encolheu”
+                      </dd>
+                    </div>
+                  </dl>
+
+                  <div className="pt-2 flex flex-wrap items-center gap-3">
                     <button
-                      key={p.id}
                       type="button"
                       onClick={() => openPage('palestras')}
-                      className="text-left bg-[#F0F9FF] border border-[#BAE6FD] hover:border-[#0284C7] p-4 transition-colors block cursor-pointer"
+                      className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#0284C7] hover:bg-[#0369A1] text-white text-sm font-semibold transition-colors cursor-pointer"
                     >
-                      <span className="font-mono-tabular text-[11px] font-semibold text-[#0284C7] block mb-1">
-                        {p.code} · {p.axis}
-                      </span>
-                      <h2 className="text-sm font-display font-semibold text-[#10241D] leading-snug">
-                        {p.title}
-                      </h2>
+                      Ver Palestras &amp; Livro
+                      <ArrowRight className="w-4 h-4" />
                     </button>
-                  ))}
-                </div>
-              </EditableSubBlock>
-
-              <EditableSubBlock alias="painel_numeros_inicio" label="Painel de 4 Números">
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-6 border-t border-[#CBE2DE]">
-                  <div className="bg-[#F0FDF4] border border-[#BBF7D0] p-4">
-                    <span className="text-xs text-[#436157] block">
-                      Convênios &amp; Recursos Locais
-                    </span>
-                    <span className="font-mono-tabular text-2xl font-semibold text-[#15803D] mt-1 block">
-                      {totalAmendmentsAllocated.toLocaleString('pt-BR', {
-                        style: 'currency',
-                        currency: 'BRL',
-                        maximumFractionDigits: 0,
-                      })}
-                    </span>
-                  </div>
-                  <div className="bg-[#F0F9FF] border border-[#BAE6FD] p-4">
-                    <span className="text-xs text-[#436157] block">Municípios em Rede</span>
-                    <span className="font-mono-tabular text-2xl font-semibold text-[#0284C7] mt-1 block">
-                      {municipalities.length} cidades
-                    </span>
-                  </div>
-                  <div className="bg-[#F0F9FF] border border-[#BAE6FD] p-4">
-                    <span className="text-xs text-[#436157] block">Obras Georreferenciadas</span>
-                    <span className="font-mono-tabular text-2xl font-semibold text-[#0369A1] mt-1 block">
-                      {works.length} intervenções
-                    </span>
-                  </div>
-                  <div className="bg-[#F0FDF4] border border-[#BBF7D0] p-4">
-                    <span className="text-xs text-[#436157] block">Cadernos &amp; Histórias</span>
-                    <span className="font-mono-tabular text-2xl font-semibold text-[#15803D] mt-1 block">
-                      {documents.length} dossiês abertos
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => openPage('participar')}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 border border-[#CBE2DE] bg-white hover:border-[#15803D] text-[#10241D] text-sm font-semibold transition-colors cursor-pointer"
+                    >
+                      Entrar em Contato
+                    </button>
                   </div>
                 </div>
-              </EditableSubBlock>
+              </div>
             </div>
           </section>
         );
@@ -1161,10 +1176,10 @@ function PortalAppShell({
                       </div>
                       <button
                         type="button"
-                        onClick={() => openPage('jornal')}
+                        onClick={() => openPage('palestras')}
                         className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0284C7] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
                       >
-                        Ver Jornal <ArrowRight className="w-3.5 h-3.5" />
+                        Ver Palestras <ArrowRight className="w-3.5 h-3.5" />
                       </button>
                     </figcaption>
                   </figure>
@@ -1176,151 +1191,77 @@ function PortalAppShell({
 
       case 'home_directory':
         return (
-          <section className="py-10 sm:py-12 bg-[#F7FBF9] border-b border-[#CBE2DE]">
+          <section className="py-12 sm:py-16 bg-[#F7FBF9] border-b border-[#CBE2DE]">
             <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-              <div className="mb-6">
-                <p className="text-xs uppercase tracking-widest font-semibold text-[#0284C7] mb-1">
-                  Navegação por Páginas Dedicadas
-                </p>
-                <h2 className="text-2xl sm:text-3xl font-display font-semibold text-[#10241D]">
-                  Explore as Áreas do Portal
-                </h2>
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6 pb-4 border-b border-[#CBE2DE]">
+                <div>
+                  <p className="text-xs uppercase tracking-widest font-semibold text-[#0284C7] mb-1">
+                    Atualizações Recentes
+                  </p>
+                  <h2 className="text-2xl sm:text-3xl font-display font-semibold text-[#10241D]">
+                    Últimas Notícias
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => openPage('jornal')}
+                  className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#0284C7] hover:underline whitespace-nowrap cursor-pointer"
+                >
+                  Ver todas as notícias
+                  <ArrowRight className="w-4 h-4" />
+                </button>
               </div>
 
-              <EditableSubBlock alias="grade_areas_portal" label="Grade de Áreas do Portal">
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  <button
-                    type="button"
-                    onClick={() => openPage('jornal')}
-                    className="text-left bg-white border border-[#CBE2DE] hover:border-[#0284C7] p-5 flex flex-col justify-between gap-4 transition-colors cursor-pointer group"
-                  >
-                    <div>
-                      <div className="flex items-center justify-between text-xs text-[#0284C7] font-semibold mb-2">
-                        <span className="inline-flex items-center gap-1.5">
-                          <Newspaper className="w-4 h-4" />
-                          Jornal &amp; Mídia
-                        </span>
-                        <span className="font-mono-tabular">{articles.length} matérias</span>
-                      </div>
-                      <h3 className="text-lg font-display font-semibold text-[#10241D] group-hover:text-[#0284C7] mb-1">
-                        Diário Agro &amp; Cidades
-                      </h3>
-                      <p className="text-xs text-[#436157] leading-relaxed">
-                        Reportagens da Região Celeiro, cobertura de encontros, galeria fotográfica e
-                        relatos de moradores.
-                      </p>
-                    </div>
-                    <span className="text-xs font-semibold text-[#15803D] inline-flex items-center gap-1">
-                      Abrir página <ArrowRight className="w-3.5 h-3.5" />
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => openPage('palestras')}
-                    className="text-left bg-white border border-[#CBE2DE] hover:border-[#0284C7] p-5 flex flex-col justify-between gap-4 transition-colors cursor-pointer group"
-                  >
-                    <div>
-                      <div className="flex items-center justify-between text-xs text-[#15803D] font-semibold mb-2">
-                        <span className="inline-flex items-center gap-1.5">
-                          <BookOpen className="w-4 h-4" />
-                          Palestras &amp; Cooperativismo
-                        </span>
-                        <span className="font-mono-tabular">{proposals.length} eixos</span>
-                      </div>
-                      <h3 className="text-lg font-display font-semibold text-[#10241D] group-hover:text-[#0284C7] mb-1">
-                        Gestão Local, Livro &amp; Recursos
-                      </h3>
-                      <p className="text-xs text-[#436157] leading-relaxed">
-                        Conceitos do livro “Por que minha cidade encolheu”, casos do cooperativismo,
-                        emendas e dados abertos.
-                      </p>
-                    </div>
-                    <span className="text-xs font-semibold text-[#15803D] inline-flex items-center gap-1">
-                      Abrir página <ArrowRight className="w-3.5 h-3.5" />
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => openPage('obras')}
-                    className="text-left bg-white border border-[#CBE2DE] hover:border-[#0284C7] p-5 flex flex-col justify-between gap-4 transition-colors cursor-pointer group"
-                  >
-                    <div>
-                      <div className="flex items-center justify-between text-xs text-[#0284C7] font-semibold mb-2">
-                        <span className="inline-flex items-center gap-1.5">
-                          <MapPin className="w-4 h-4" />
-                          Infraestrutura Regional
-                        </span>
-                        <span className="font-mono-tabular">{works.length} obras</span>
-                      </div>
-                      <h3 className="text-lg font-display font-semibold text-[#10241D] group-hover:text-[#0284C7] mb-1">
-                        Mapa Interativo de Obras
-                      </h3>
-                      <p className="text-xs text-[#436157] leading-relaxed">
-                        Acompanhe pavimentação da ERS-305, investimentos em Crissiumal e projetos nos
-                        municípios vizinhos.
-                      </p>
-                    </div>
-                    <span className="text-xs font-semibold text-[#15803D] inline-flex items-center gap-1">
-                      Abrir página <ArrowRight className="w-3.5 h-3.5" />
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => openPage('sobre')}
-                    className="text-left bg-white border border-[#CBE2DE] hover:border-[#0284C7] p-5 flex flex-col justify-between gap-4 transition-colors cursor-pointer group"
-                  >
-                    <div>
-                      <div className="flex items-center justify-between text-xs text-[#15803D] font-semibold mb-2">
-                        <span className="inline-flex items-center gap-1.5">
-                          <UserCheck className="w-4 h-4" />
-                          Biografia &amp; Contatos
-                        </span>
-                        <span className="font-mono-tabular">{documents.length} cadernos</span>
-                      </div>
-                      <h3 className="text-lg font-display font-semibold text-[#10241D] group-hover:text-[#0284C7] mb-1">
-                        Trajetória, Acervo &amp; Convites
-                      </h3>
-                      <p className="text-xs text-[#436157] leading-relaxed">
-                        Histórico em Crissiumal, assessoria ao deputado Danrlei de Deus, acervo de
-                        palestras e contato direto.
-                      </p>
-                    </div>
-                    <span className="text-xs font-semibold text-[#15803D] inline-flex items-center gap-1">
-                      Abrir página <ArrowRight className="w-3.5 h-3.5" />
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => openPage('participar')}
-                    className="text-left bg-[#F0FDF4] border border-[#BBF7D0] hover:border-[#15803D] p-5 flex flex-col justify-between gap-4 transition-colors cursor-pointer group sm:col-span-2 lg:col-span-2"
-                  >
-                    <div>
-                      <div className="flex items-center justify-between text-xs text-[#15803D] font-semibold mb-2">
-                        <span className="inline-flex items-center gap-1.5">
-                          <ClipboardCheck className="w-4 h-4" />
-                          Escuta sem Login
-                        </span>
-                        <span className="font-mono-tabular">Protocolo em tempo real</span>
-                      </div>
-                      <h3 className="text-lg font-display font-semibold text-[#10241D] group-hover:text-[#15803D] mb-1">
-                        Solicitações Comunitárias, Protocolo &amp; Newsletter Semanal
-                      </h3>
-                      <p className="text-xs text-[#436157] leading-relaxed max-w-2xl">
-                        Registre demandas da sua cidade ou cooperativa sem precisar criar conta,
-                        acompanhe seu número de protocolo ao vivo, avalie serviços e assine o boletim
-                        semanal.
-                      </p>
-                    </div>
-                    <span className="text-xs font-semibold text-[#15803D] inline-flex items-center gap-1">
-                      Abrir página de participação <ArrowRight className="w-3.5 h-3.5" />
-                    </span>
-                  </button>
+              {articles.length === 0 ? (
+                <div className="bg-white border border-[#CBE2DE] p-6 text-sm text-[#436157]">
+                  Ainda não há notícias publicadas.
                 </div>
-              </EditableSubBlock>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+                  {articles.slice(0, 3).map((art) => (
+                    <button
+                      key={art.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedArticle(art);
+                        openPage('jornal');
+                      }}
+                      className="text-left bg-white border border-[#CBE2DE] hover:border-[#0284C7] flex flex-col overflow-hidden transition-colors cursor-pointer group"
+                    >
+                      <div className="aspect-[16/10] w-full bg-[#ECF6F4] overflow-hidden border-b border-[#CBE2DE]">
+                        {art.imageUrl ? (
+                          <img
+                            src={art.imageUrl}
+                            alt={art.title}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-200"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center text-[#436157]/50">
+                            <ImageIcon className="w-6 h-6" />
+                          </div>
+                        )}
+                      </div>
+                      <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                        <div>
+                          <p className="text-[11px] text-[#436157] tabular-nums mb-1">
+                            {art.publishedAt}
+                          </p>
+                          <h3 className="text-base font-display font-semibold text-[#10241D] group-hover:text-[#0284C7] leading-snug line-clamp-2">
+                            {art.title}
+                          </h3>
+                          <p className="text-xs text-[#436157] leading-relaxed mt-1.5 line-clamp-2">
+                            {art.subtitle || art.body}
+                          </p>
+                        </div>
+                        <span className="text-xs font-semibold text-[#15803D] inline-flex items-center gap-1">
+                          Ler notícia <ArrowRight className="w-3.5 h-3.5" />
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           </section>
         );
@@ -1340,12 +1281,12 @@ function PortalAppShell({
         return (
           <NewspaperAndMediaSection
             articles={articles}
+            muralAds={muralAds}
             comments={comments}
-            mediaItems={mediaItems}
             municipalities={municipalityNames}
             selectedArticle={selectedArticle}
             onSelectArticle={setSelectedArticle}
-            mediaOverlayOpacity={effectiveAppearance.mediaOverlayOpacity}
+            portalBrandName={activeSiteTitle}
           />
         );
 
@@ -1362,11 +1303,11 @@ function PortalAppShell({
         return (
           <TransparencyAndFederalSection
             proposals={proposals}
-            amendments={amendments}
             onSelectProposalForComment={(prop) => {
               setSelectedProposal(prop);
               setPropCommentSaved(false);
             }}
+            onInviteClick={() => openPage('participar')}
           />
         );
 
@@ -1382,7 +1323,6 @@ function PortalAppShell({
         return (
           <CitizenEngagementSection
             municipalities={municipalityNames}
-            ratings={ratings}
             newsletterEditions={newsletterEditions}
           />
         );
@@ -1400,7 +1340,7 @@ function PortalAppShell({
           effectiveAppearance.headerOpacity
         )} backdrop-blur-xs border-b border-[#CBE2DE] transition-colors duration-200`}
       >
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3 sm:gap-6">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3 sm:gap-6">
           {/* Zone 1: Brand Wordmark */}
           <button
             type="button"
@@ -1524,61 +1464,37 @@ function PortalAppShell({
         )}
       </header>
 
-      {/* Subpage Breadcrumb & Quick Switcher when viewing an internal page */}
-      {activePage !== 'inicio' && (
-        <div className="bg-[#F0F9FF] border-b border-[#BAE6FD]">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-            <div className="flex items-center gap-3 text-xs">
-              <button
-                type="button"
-                onClick={() => openPage('inicio')}
-                className="inline-flex items-center gap-1.5 font-semibold text-[#0284C7] hover:text-[#0369A1] cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                Voltar ao Início
-              </button>
-              <span className="text-[#94A3B8]" aria-hidden="true">
-                /
-              </span>
-              <span className="font-semibold text-[#10241D]">{currentPageMeta.label}</span>
-            </div>
-
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
-              {PAGE_ITEMS.filter((p) => p.id !== 'inicio').map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => openPage(item.id)}
-                  className={`px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
-                    activePage === item.id
-                      ? 'bg-[#0284C7] text-white border-[#0284C7]'
-                      : 'bg-white text-[#436157] border-[#BAE6FD] hover:border-[#0284C7]'
-                  }`}
-                >
-                  {item.shortLabel}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
-
       <main id="inicio" className={`flex-1 ${isEditMode ? 'pb-24' : ''}`}>
-        {pageSections.map((section, idx) => (
-          <EditableSectionFrame
-            key={section.id}
-            page={activePage}
-            section={section}
-            index={idx}
-            total={pageSections.length}
-          >
-            {section.kind === 'custom' ? (
-              <CustomPageSection page={activePage} section={section} onNavigatePage={openPage} />
-            ) : (
-              renderBuiltinSection(section)
-            )}
-          </EditableSectionFrame>
-        ))}
+        {(() => {
+          let alternatingIndex = 0;
+          return pageSections.map((section, idx) => {
+            let mediaSide: 'left' | 'right' = 'left';
+            if (section.kind === 'custom' && section.customType === 'image_two_texts' && !section.hidden) {
+              mediaSide = alternatingIndex % 2 === 0 ? 'left' : 'right';
+              alternatingIndex += 1;
+            }
+            return (
+              <EditableSectionFrame
+                key={section.id}
+                page={activePage}
+                section={section}
+                index={idx}
+                total={pageSections.length}
+              >
+                {section.kind === 'custom' ? (
+                  <CustomPageSection
+                    page={activePage}
+                    section={section}
+                    onNavigatePage={openPage}
+                    mediaSide={mediaSide}
+                  />
+                ) : (
+                  renderBuiltinSection(section)
+                )}
+              </EditableSectionFrame>
+            );
+          });
+        })()}
 
         {isEditMode && pageSections.length === 0 && (
           <div className="max-w-3xl mx-auto my-12 p-8 bg-white border-2 border-dashed border-[#0284C7] text-center space-y-4">
@@ -1612,8 +1528,8 @@ function PortalAppShell({
       </main>
 
       {/* Clean Institutional Footer in Deep Agro Green */}
-      <footer className="bg-[#0F3D21] text-[#F7FBF9] py-10 sm:py-12 border-t-4 border-[#0EA5E9]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 grid grid-cols-1 md:grid-cols-12 gap-8">
+      <footer className="bg-[#0F3D21] text-[#F7FBF9] py-7 sm:py-8 border-t-4 border-[#0EA5E9]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 grid grid-cols-1 md:grid-cols-12 gap-6">
           <div className="md:col-span-5">
             <h2 className="font-display text-2xl font-semibold mb-2">Walter Luiz Heck</h2>
             <p className="text-sm text-[#D1FAE5] leading-relaxed max-w-md">
@@ -1623,21 +1539,14 @@ function PortalAppShell({
             </p>
           </div>
           <div className="md:col-span-4 text-sm space-y-2 text-[#E0F2FE]">
-            <p className="font-semibold text-white">Páginas do Portal</p>
+            <p className="font-semibold text-white">Páginas</p>
             <div className="grid grid-cols-2 gap-2 text-left">
               <button
                 type="button"
                 onClick={() => openPage('inicio')}
                 className="text-left hover:text-white cursor-pointer"
               >
-                Início &amp; Clima
-              </button>
-              <button
-                type="button"
-                onClick={() => openPage('jornal')}
-                className="text-left hover:text-white cursor-pointer"
-              >
-                Jornal Agro &amp; Cidades
+                Início &amp; Sobre
               </button>
               <button
                 type="button"
@@ -1648,29 +1557,22 @@ function PortalAppShell({
               </button>
               <button
                 type="button"
-                onClick={() => openPage('obras')}
+                onClick={() => openPage('jornal')}
                 className="text-left hover:text-white cursor-pointer"
               >
-                Mapa de Obras
-              </button>
-              <button
-                type="button"
-                onClick={() => openPage('sobre')}
-                className="text-left hover:text-white cursor-pointer"
-              >
-                Trajetória &amp; Docs
+                Notícias
               </button>
               <button
                 type="button"
                 onClick={() => openPage('participar')}
                 className="text-left hover:text-white cursor-pointer"
               >
-                Protocolo Cidadão
+                Contato
               </button>
             </div>
           </div>
           <div className="md:col-span-3 text-sm text-[#E0F2FE] space-y-1.5">
-            <p className="font-semibold text-white">Palestras &amp; Assessoria Regional</p>
+            <p className="font-semibold text-white">Palestras &amp; Contato</p>
             <p>Crissiumal – RS · Região Celeiro / Noroeste</p>
             <p className="font-mono-tabular text-xs break-all">
               (55) 9 9157-2132 · heckmotivacional@gmail.com
@@ -1680,15 +1582,15 @@ function PortalAppShell({
               onClick={onOpenAdmin}
               className="mt-2 underline text-xs text-white hover:text-[#7DD3FC] cursor-pointer"
             >
-              Acesso Editorial &amp; Gestores
+              Acesso ao Painel
             </button>
           </div>
         </div>
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-8 pt-6 border-t border-white/20 flex flex-col sm:flex-row justify-between gap-2 text-xs text-[#BAE6FD]">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 mt-6 pt-4 border-t border-white/20 flex flex-col sm:flex-row justify-between gap-2 text-xs text-[#BAE6FD]">
           <span>
-            © 2026 Walter Luiz Heck — Crissiumal/RS · Desenvolvimento Regional e Agrocooperativismo.
+            © 2026 Walter Luiz Heck — Crissiumal/RS · Palestras e Desenvolvimento Regional.
           </span>
-          <span>Escuta Comunitária sem Login · Protocolo em Tempo Real</span>
+          <span>Perfil Pessoal &amp; Vida Pública</span>
         </div>
       </footer>
 

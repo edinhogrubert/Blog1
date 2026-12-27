@@ -675,9 +675,7 @@ export function AdminProviderTab({
                         </span>
                         <span className="text-xs text-[#436157]">Site #{cred.defaultSiteId}</span>
                       </div>
-                      <p className="text-xs text-[#436157] mt-0.5">
-                        {cred.email} · {cred.municipality}
-                      </p>
+                      <p className="text-xs text-[#436157] mt-0.5">{cred.email}</p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <button

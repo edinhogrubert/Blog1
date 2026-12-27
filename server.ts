@@ -10,6 +10,7 @@ import {
   createCitizenRequestPg,
   createCommentPg,
   createContactMessagePg,
+  createMuralAdPg,
   createProposalPg,
   createPublicDocumentPg,
   createPublicWorkPg,
@@ -17,6 +18,7 @@ import {
   createServiceAlertPg,
   deleteAmendmentPg,
   deleteArticlePg,
+  deleteMuralAdPg,
   deleteProposalPg,
   deletePublicDocumentPg,
   deletePublicWorkPg,
@@ -27,11 +29,14 @@ import {
   listContactMessagesPg,
   listNewsletterSubscribersPg,
   markContactMessageRepliedPg,
+  moveArticleToPositionPg,
   publishNewsletterEditionPg,
   subscribeNewsletterPg,
   updateAmendmentPg,
+  updateArticlePg,
   updateArticleStatusPg,
   updateCitizenRequestStatusPg,
+  updateMuralAdPg,
   updateProposalPg,
   updatePublicWorkPg,
 } from './src/db/cmsRepository.ts';
@@ -1112,6 +1117,7 @@ async function startServer() {
         documents: bundle.documents,
         alerts: bundle.alerts,
         newsletterEditions: bundle.newsletterEditions,
+        muralAds: bundle.muralAds,
         citizenRequests,
         contactMessages,
         subscribers,
@@ -1137,19 +1143,23 @@ async function startServer() {
         res.status(400).json({ error: 'Informe título e texto da notícia.' });
         return;
       }
+      const requestedPos = Number(req.body?.position);
       const created = await createArticlePg(siteId, {
         title,
         subtitle: typeof req.body?.subtitle === 'string' ? req.body.subtitle : '',
         category: req.body?.category || 'Comunidade',
         municipality: req.body?.municipality || 'Crissiumal',
         neighborhood: req.body?.neighborhood || 'Geral',
-        author: req.body?.author || req.actor!.displayName || 'Equipe do Portal',
-        readTimeMinutes: Number(req.body?.readTimeMinutes) || Math.max(2, Math.round(body.split(/\s+/).length / 180)),
+        author: req.body?.author || req.actor!.displayName || 'Walter Luiz Heck',
+        readTimeMinutes:
+          Number(req.body?.readTimeMinutes) ||
+          Math.max(1, Math.round(body.split(/\s+/).length / 180)),
         imageUrl: typeof req.body?.imageUrl === 'string' ? req.body.imageUrl : '',
         featured: Boolean(req.body?.featured),
         status: req.body?.status === 'draft' ? 'draft' : 'published',
         body,
         publishedAt: req.body?.publishedAt || new Date().toISOString().slice(0, 10),
+        position: Number.isFinite(requestedPos) && requestedPos > 0 ? requestedPos : 1,
       });
 
       await recordAuditLog({
@@ -1203,13 +1213,104 @@ async function startServer() {
     }
   });
 
+  app.patch('/api/cms/articles/:slugId', requireAuth, requireStaff, async (req: AuthRequest, res) => {
+    try {
+      const siteId = req.actor!.siteId;
+      const identifier = String(req.params['slugId'] || '');
+      const updated = await updateArticlePg(siteId, identifier, {
+        title: typeof req.body?.title === 'string' ? req.body.title : undefined,
+        subtitle: typeof req.body?.subtitle === 'string' ? req.body.subtitle : undefined,
+        body: typeof req.body?.body === 'string' ? req.body.body : undefined,
+        imageUrl: typeof req.body?.imageUrl === 'string' ? req.body.imageUrl : undefined,
+        publishedAt: typeof req.body?.publishedAt === 'string' ? req.body.publishedAt : undefined,
+        status:
+          req.body?.status === 'draft' || req.body?.status === 'published'
+            ? req.body.status
+            : undefined,
+        author: typeof req.body?.author === 'string' ? req.body.author : undefined,
+        category: typeof req.body?.category === 'string' ? req.body.category : undefined,
+        municipality: typeof req.body?.municipality === 'string' ? req.body.municipality : undefined,
+      });
+      if (!updated) {
+        res.status(404).json({ error: 'Publicação não encontrada neste site.' });
+        return;
+      }
+      await recordAuditLog({
+        siteId,
+        actorEmail: req.actor!.email,
+        actorRole: req.actor!.role,
+        actorType: actorAuditType(req.actor!.adminLevel),
+        action: 'update_article',
+        resourceType: 'article',
+        target: `#${updated.id} (${updated.slugId})`,
+        reason: req.actor!.supportReason,
+        details: `Publicação #${updated.id} atualizada: "${updated.title}"`,
+        sessionId: req.actor!.sessionId,
+      });
+      liveEventHub.publish({ type: 'cms_updated', siteId, resource: 'articles' });
+      res.json({ article: { ...updated, postCode: updated.id } });
+    } catch (error) {
+      console.error('Failed to update article:', error);
+      res.status(500).json({ error: 'Não foi possível atualizar a publicação.' });
+    }
+  });
+
+  app.patch(
+    '/api/cms/articles/:slugId/position',
+    requireAuth,
+    requireStaff,
+    async (req: AuthRequest, res) => {
+      try {
+        const siteId = req.actor!.siteId;
+        const identifier = String(req.params['slugId'] || '');
+        const position =
+          typeof req.body?.position === 'number' || typeof req.body?.position === 'string'
+            ? Number(req.body.position)
+            : undefined;
+        const delta =
+          typeof req.body?.delta === 'number' || typeof req.body?.delta === 'string'
+            ? Number(req.body.delta)
+            : undefined;
+        if (
+          (position === undefined || !Number.isFinite(position)) &&
+          (delta === undefined || !Number.isFinite(delta))
+        ) {
+          res.status(400).json({ error: 'Informe uma posição ou deslocamento válido.' });
+          return;
+        }
+        const result = await moveArticleToPositionPg(siteId, identifier, { position, delta });
+        if (!result) {
+          res.status(404).json({ error: 'Publicação não encontrada neste site.' });
+          return;
+        }
+        await recordAuditLog({
+          siteId,
+          actorEmail: req.actor!.email,
+          actorRole: req.actor!.role,
+          actorType: actorAuditType(req.actor!.adminLevel),
+          action: 'reorder_article',
+          resourceType: 'article',
+          target: `#${result.article.id}`,
+          reason: req.actor!.supportReason,
+          details: `Publicação #${result.article.id} movida para a ${result.position}ª posição.`,
+          sessionId: req.actor!.sessionId,
+        });
+        liveEventHub.publish({ type: 'cms_updated', siteId, resource: 'articles' });
+        res.json({ ok: true, position: result.position, postCode: result.article.id });
+      } catch (error) {
+        console.error('Failed to reorder article:', error);
+        res.status(500).json({ error: 'Não foi possível reordenar a publicação.' });
+      }
+    }
+  );
+
   app.delete('/api/cms/articles/:slugId', requireAuth, requireStaff, async (req: AuthRequest, res) => {
     try {
       const siteId = req.actor!.siteId;
       const slugId = String(req.params['slugId'] || '');
       const deleted = await deleteArticlePg(siteId, slugId);
       if (!deleted) {
-        res.status(404).json({ error: 'Notícia não encontrada.' });
+        res.status(404).json({ error: 'Publicação não encontrada.' });
         return;
       }
       await recordAuditLog({
@@ -1219,16 +1320,129 @@ async function startServer() {
         actorType: actorAuditType(req.actor!.adminLevel),
         action: 'delete_article',
         resourceType: 'article',
-        target: slugId,
+        target: `#${deleted.id} (${deleted.slugId})`,
         reason: req.actor!.supportReason,
-        details: `Notícia removida: "${deleted.title}"`,
+        details: `Publicação removida: "${deleted.title}"`,
         sessionId: req.actor!.sessionId,
       });
       liveEventHub.publish({ type: 'cms_updated', siteId, resource: 'articles' });
       res.json({ ok: true });
     } catch (error) {
       console.error('Failed to delete article:', error);
-      res.status(500).json({ error: 'Não foi possível remover a notícia.' });
+      res.status(500).json({ error: 'Não foi possível remover a publicação.' });
+    }
+  });
+
+  // Mural Sidebar Advertising Routes
+  const sanitizeAdLink = (raw: unknown): string => {
+    if (typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    if (
+      trimmed.startsWith('https://') ||
+      trimmed.startsWith('http://') ||
+      trimmed.startsWith('/')
+    ) {
+      return trimmed.slice(0, 500);
+    }
+    return '';
+  };
+
+  app.post('/api/cms/mural-ads', requireAuth, requireStaff, async (req: AuthRequest, res) => {
+    try {
+      const siteId = req.actor!.siteId;
+      const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+      if (title.length < 2) {
+        res.status(400).json({ error: 'Informe o nome ou título do anúncio.' });
+        return;
+      }
+      const rawLink = typeof req.body?.linkUrl === 'string' ? req.body.linkUrl.trim() : '';
+      const linkUrl = sanitizeAdLink(rawLink);
+      if (rawLink && !linkUrl) {
+        res.status(400).json({ error: 'Use um link iniciado por https://, http:// ou /.' });
+        return;
+      }
+      const ad = await createMuralAdPg(siteId, {
+        title,
+        description: typeof req.body?.description === 'string' ? req.body.description : '',
+        imageUrl: typeof req.body?.imageUrl === 'string' ? req.body.imageUrl : '',
+        linkUrl,
+        afterPosition: Number(req.body?.afterPosition) || 5,
+        active: req.body?.active !== false,
+      });
+      await recordAuditLog({
+        siteId,
+        actorEmail: req.actor!.email,
+        actorRole: req.actor!.role,
+        actorType: actorAuditType(req.actor!.adminLevel),
+        action: 'create_mural_ad',
+        resourceType: 'mural_ad',
+        target: String(ad.id),
+        reason: req.actor!.supportReason,
+        details: `Anúncio "${ad.title}" cadastrado na região da ${ad.afterPosition}ª publicação.`,
+        sessionId: req.actor!.sessionId,
+      });
+      liveEventHub.publish({ type: 'cms_updated', siteId, resource: 'mural_ads' });
+      res.status(201).json({ ad });
+    } catch (error) {
+      console.error('Failed to create mural ad:', error);
+      res.status(500).json({ error: 'Não foi possível salvar o anúncio.' });
+    }
+  });
+
+  app.patch('/api/cms/mural-ads/:id', requireAuth, requireStaff, async (req: AuthRequest, res) => {
+    try {
+      const siteId = req.actor!.siteId;
+      const adId = Number(req.params['id']);
+      if (!Number.isFinite(adId) || adId <= 0) {
+        res.status(400).json({ error: 'Código de anúncio inválido.' });
+        return;
+      }
+      const rawLink = typeof req.body?.linkUrl === 'string' ? req.body.linkUrl.trim() : undefined;
+      const safeLink = rawLink !== undefined ? sanitizeAdLink(rawLink) : undefined;
+      if (rawLink && !safeLink) {
+        res.status(400).json({ error: 'Use um link iniciado por https://, http:// ou /.' });
+        return;
+      }
+      const ad = await updateMuralAdPg(siteId, adId, {
+        title: typeof req.body?.title === 'string' ? req.body.title : undefined,
+        description: typeof req.body?.description === 'string' ? req.body.description : undefined,
+        imageUrl: typeof req.body?.imageUrl === 'string' ? req.body.imageUrl : undefined,
+        linkUrl: safeLink,
+        afterPosition:
+          req.body?.afterPosition !== undefined ? Number(req.body.afterPosition) : undefined,
+        active: typeof req.body?.active === 'boolean' ? req.body.active : undefined,
+      });
+      if (!ad) {
+        res.status(404).json({ error: 'Anúncio não encontrado.' });
+        return;
+      }
+      liveEventHub.publish({ type: 'cms_updated', siteId, resource: 'mural_ads' });
+      res.json({ ad });
+    } catch (error) {
+      console.error('Failed to update mural ad:', error);
+      res.status(500).json({ error: 'Não foi possível atualizar o anúncio.' });
+    }
+  });
+
+  app.delete('/api/cms/mural-ads/:id', requireAuth, requireStaff, async (req: AuthRequest, res) => {
+    try {
+      const siteId = req.actor!.siteId;
+      const adId = Number(req.params['id']);
+      if (!Number.isFinite(adId) || adId <= 0) {
+        res.status(400).json({ error: 'Código de anúncio inválido.' });
+        return;
+      }
+      const deleted = await deleteMuralAdPg(siteId, adId);
+      if (!deleted) {
+        res.status(404).json({ error: 'Anúncio não encontrado.' });
+        return;
+      }
+      liveEventHub.publish({ type: 'cms_updated', siteId, resource: 'mural_ads' });
+      res.json({ ok: true });
+    } catch (error) {
+      console.error('Failed to delete mural ad:', error);
+      res.status(500).json({ error: 'Não foi possível remover o anúncio.' });
     }
   });
 
