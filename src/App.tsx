@@ -1383,36 +1383,51 @@ function PortalAppShell({
               <span className="hidden xl:inline">Buscar</span>
             </button>
 
-            <button
-              type="button"
-              onClick={toggleEditMode}
-              title="Ativar Modo Gestor Visual para editar fotos, textos, seções e aliases direto no site"
-              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer border ${
-                isEditMode
-                  ? 'bg-[#0C4A6E] text-[#7DD3FC] border-[#38BDF8] shadow-xs'
-                  : 'bg-[#0284C7] hover:bg-[#0369A1] text-white border-[#0284C7]'
-              }`}
-            >
-              {isEditMode ? (
-                <>
-                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                  <span>Sair Edição</span>
-                </>
-              ) : (
-                <>
-                  <Pencil className="w-3.5 h-3.5 shrink-0" />
-                  <span className="hidden sm:inline">Editar Site</span>
-                </>
-              )}
-            </button>
+            {effectiveUserProfile ? (
+              <>
+                {(effectiveUserProfile.role === 'admin' ||
+                  effectiveUserProfile.role === 'gestor') && (
+                  <button
+                    type="button"
+                    onClick={toggleEditMode}
+                    title="Ativar Modo Gestor Visual para editar fotos, textos, seções e aliases direto no site"
+                    className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer border ${
+                      isEditMode
+                        ? 'bg-[#0C4A6E] text-[#7DD3FC] border-[#38BDF8] shadow-xs'
+                        : 'bg-[#0284C7] hover:bg-[#0369A1] text-white border-[#0284C7]'
+                    }`}
+                  >
+                    {isEditMode ? (
+                      <>
+                        <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                        <span>Sair Edição</span>
+                      </>
+                    ) : (
+                      <>
+                        <Pencil className="w-3.5 h-3.5 shrink-0" />
+                        <span className="hidden sm:inline">Editar Site</span>
+                      </>
+                    )}
+                  </button>
+                )}
 
-            <button
-              type="button"
-              onClick={onOpenAdmin}
-              className="px-3 sm:px-4 py-2 text-xs font-semibold text-white bg-[#15803D] hover:bg-[#166534] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {effectiveUserProfile ? 'Painel Gestor' : 'Painel Editorial'}
-            </button>
+                <button
+                  type="button"
+                  onClick={onOpenAdmin}
+                  className="px-3 sm:px-4 py-2 text-xs font-semibold text-white bg-[#15803D] hover:bg-[#166534] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Painel Gestor
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenAdmin}
+                className="px-3 sm:px-4 py-2 text-xs font-semibold text-[#10241D] hover:text-[#0284C7] border border-[#CBE2DE] hover:border-[#0284C7] bg-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Entrar
+              </button>
+            )}
 
             <button
               type="button"
@@ -1449,17 +1464,45 @@ function PortalAppShell({
                 </button>
               );
             })}
-            <button
-              type="button"
-              onClick={() => {
-                setMobileNavOpen(false);
-                toggleEditMode();
-              }}
-              className="mt-1 text-left px-3 py-2.5 bg-[#0284C7] text-white font-semibold inline-flex items-center gap-2 cursor-pointer"
-            >
-              <Pencil className="w-4 h-4" />
-              {isEditMode ? 'Sair do Modo Gestor Visual' : 'Editar Site (Modo Gestor Visual)'}
-            </button>
+            {effectiveUserProfile ? (
+              <>
+                {(effectiveUserProfile.role === 'admin' ||
+                  effectiveUserProfile.role === 'gestor') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileNavOpen(false);
+                      toggleEditMode();
+                    }}
+                    className="mt-1 text-left px-3 py-2.5 bg-[#0284C7] text-white font-semibold inline-flex items-center gap-2 cursor-pointer"
+                  >
+                    <Pencil className="w-4 h-4" />
+                    {isEditMode ? 'Sair do Modo Gestor Visual' : 'Editar Site (Modo Gestor Visual)'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileNavOpen(false);
+                    onOpenAdmin();
+                  }}
+                  className="text-left px-3 py-2.5 bg-[#15803D] text-white font-semibold cursor-pointer"
+                >
+                  Painel Gestor
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileNavOpen(false);
+                  onOpenAdmin();
+                }}
+                className="mt-1 text-left px-3 py-2.5 border border-[#CBE2DE] text-[#10241D] hover:bg-[#F7FBF9] font-semibold cursor-pointer"
+              >
+                Entrar
+              </button>
+            )}
           </nav>
         )}
       </header>
@@ -1582,7 +1625,7 @@ function PortalAppShell({
               onClick={onOpenAdmin}
               className="mt-2 underline text-xs text-white hover:text-[#7DD3FC] cursor-pointer"
             >
-              Acesso ao Painel
+              {effectiveUserProfile ? 'Painel Gestor' : 'Entrar'}
             </button>
           </div>
         </div>
